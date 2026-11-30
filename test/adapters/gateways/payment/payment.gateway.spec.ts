@@ -6,6 +6,13 @@ import { PaymentGateway } from '@adapters/gateways/payment/payment.gateway'
 
 import { SePayModule } from '@modules/sepay.module'
 
+jest.mock(
+  '@infrastructure/config/environment/environment-config.validation',
+  () => ({
+    validate: jest.fn((config: Record<string, unknown>) => config),
+  }),
+)
+
 describe('PaymentGateway', () => {
   let gateway: PaymentGateway
 
