@@ -6,6 +6,7 @@ import { of } from 'rxjs'
 import {
   ResponseFormat,
   ResponseInterceptor,
+  SkipResponseWrap,
 } from '@infrastructure/common/interceptors/response.interceptor'
 
 describe('ResponseInterceptor', () => {
@@ -43,7 +44,7 @@ describe('ResponseInterceptor', () => {
 
     interceptor
       .intercept(mockExecutionContext, mockCallHandler)
-      .subscribe((response: ResponseFormat<unknown>) => {
+      .subscribe((response: ResponseFormat<unknown> | unknown) => {
         expect(response).toEqual({
           data: { key: 'value' },
           isArray: false,
@@ -77,7 +78,7 @@ describe('ResponseInterceptor', () => {
 
     interceptor
       .intercept(mockExecutionContext, mockCallHandler)
-      .subscribe((response: ResponseFormat<unknown>) => {
+      .subscribe((response: ResponseFormat<unknown> | unknown) => {
         expect(response).toEqual({
           data: [{ key: 'value' }],
           isArray: true,
@@ -89,5 +90,33 @@ describe('ResponseInterceptor', () => {
       })
 
     jest.spyOn(Date, 'now').mockRestore()
+  })
+
+  it('should skip wrapping when handler is decorated with @SkipResponseWrap()', (done) => {
+    class TestController {
+      @SkipResponseWrap()
+      webhook() {
+        return { success: true }
+      }
+    }
+
+    const controller = new TestController()
+    const rawPayload = { success: true, orderCode: 'DH-505822' }
+
+    const mockExecutionContext = {
+      getHandler: jest.fn().mockReturnValue(controller.webhook),
+      getClass: jest.fn().mockReturnValue(TestController),
+    } as unknown as ExecutionContext
+
+    const mockCallHandler = {
+      handle: jest.fn().mockReturnValue(of(rawPayload)),
+    } as CallHandler
+
+    interceptor
+      .intercept(mockExecutionContext, mockCallHandler)
+      .subscribe((response: ResponseFormat<unknown> | unknown) => {
+        expect(response).toEqual(rawPayload)
+        done()
+      })
   })
 })

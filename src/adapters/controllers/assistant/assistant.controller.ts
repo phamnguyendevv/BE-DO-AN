@@ -27,12 +27,6 @@ import { CreateBookstoreOrderUseCase } from '@use-cases/orders/create-order.use-
 import { CreateBookstoreOrderDto } from '@adapters/controllers/orders/dto/create-order.dto'
 
 import {
-  AssistantReply,
-  AssistantService,
-  ChatMessage,
-  ToolDefinition,
-} from '@infrastructure/services/assistant.service'
-import {
   AddressVerificationResult,
   AnalyzeChatResult,
   ConversationMessage,
@@ -59,7 +53,6 @@ import { AssistantAuthGuard } from '../common/guards/assistant-auth.guard'
 })
 export class AssistantController {
   constructor(
-    private assistantService: AssistantService,
     private geminiParserService: GeminiParserService,
     private createOrderUseCase: CreateBookstoreOrderUseCase,
     @Inject(BOOKSTORE_ORDER_REPOSITORY)
@@ -87,20 +80,6 @@ export class AssistantController {
   @ApiOperation({ summary: 'Lấy danh mục Phường/Xã theo ID Quận/Huyện' })
   async getWards(@Param('districtId', ParseIntPipe) districtId: number) {
     return await this.ghnService.getWards(districtId)
-  }
-
-  @Post('chat')
-  @ApiOperation({ summary: 'Chat with Gemini AI Assistant with tools support' })
-  @ApiResponse({
-    status: 200,
-    description: 'Assistant response with optional tool calls',
-  })
-  @ApiResponse({ status: 400, description: 'Invalid input' })
-  @ApiResponse({ status: 500, description: 'Server error' })
-  async chat(
-    @Body() body: { messages: ChatMessage[]; tools?: ToolDefinition[] },
-  ): Promise<AssistantReply> {
-    return await this.assistantService.chat(body.messages, body.tools || [])
   }
 
   @Post('verify-address')

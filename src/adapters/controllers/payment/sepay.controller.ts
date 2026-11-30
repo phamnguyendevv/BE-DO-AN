@@ -28,6 +28,7 @@ import { verifySepayWebhookSignature } from '@domain/utils/sepay-signature.util'
 import { GetSepayOrderStatusUseCase } from '@use-cases/orders/get-sepay-order-status.use-case'
 import { ProcessSepayPaymentUseCase } from '@use-cases/orders/process-sepay-payment.use-case'
 
+import { SkipResponseWrap } from '@infrastructure/common/interceptors/response.interceptor'
 import { EnvironmentConfigService } from '@infrastructure/config/environment/environment-config.service'
 import { SystemSettingsService } from '@infrastructure/services/settings/system-settings.service'
 
@@ -82,6 +83,7 @@ export class SePayController {
 
   @Post('webhook')
   @HttpCode(200)
+  @SkipResponseWrap()
   @ApiOperation({
     summary:
       'Webhook nhận thông báo biến động số dư và xác nhận thanh toán tự động từ SePay',
