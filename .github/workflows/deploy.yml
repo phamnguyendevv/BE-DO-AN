@@ -127,3 +127,28 @@ jobs:
             docker compose pull
             docker compose up -d --remove-orphans
             docker image prune -f
+
+      - name: Check backend health
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            cd /opt/nestjs-be
+
+            for i in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:3000/api/v1/health; then
+                echo ""
+                echo "Backend is healthy!"
+                exit 0
+              fi
+              echo "Waiting for backend to be ready ($i/30)..."
+              sleep 2
+            done
+
+            echo "Backend health check failed!" >&2
+            docker compose logs --tail=50 nestjs >&2 || true
+            exit 1
