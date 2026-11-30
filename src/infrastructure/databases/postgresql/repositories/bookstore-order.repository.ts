@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 
-import { ILike, Repository } from 'typeorm'
+import { Repository } from 'typeorm'
 
 import { BookstoreOrderEntity } from '@domain/entities/bookstore-order.entity'
 import {
@@ -141,19 +141,19 @@ export class BookstoreOrderRepository
 
   async findOrderByCodeVariants(
     variants: string[],
-    digits?: string,
+    _digits?: string,
   ): Promise<BookstoreOrderEntity | null> {
-    const whereConditions: any[] = variants
-      .filter(Boolean)
-      .map((v) => ({ orderCode: v }))
-    variants.filter(Boolean).forEach((v) => {
-      whereConditions.push({ trackingCode: v })
-    })
-    if (digits) {
-      whereConditions.push({ orderCode: ILike(`%${digits}%`) })
-    }
+    const uniqueVariants = Array.from(
+      new Set(variants.map((v) => v.trim()).filter(Boolean)),
+    )
+    if (uniqueVariants.length === 0) return null
 
-    if (whereConditions.length === 0) return null
+    const whereConditions: Array<
+      { orderCode: string } | { trackingCode: string }
+    > = [
+      ...uniqueVariants.map((v) => ({ orderCode: v })),
+      ...uniqueVariants.map((v) => ({ trackingCode: v })),
+    ]
 
     const order = await this.orderRepository.findOne({
       where: whereConditions,

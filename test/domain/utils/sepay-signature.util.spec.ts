@@ -118,4 +118,14 @@ describe('SePay Webhook Signature Verification', () => {
     })
     expect(isValid).toBe(false)
   })
+
+  it('should reject raw secret passed directly in signature header', () => {
+    const isValid = verifySepayWebhookSignature({
+      secret,
+      rawBody,
+      payload,
+      signature: secret,
+    })
+    expect(isValid).toBe(false)
+  })
 })

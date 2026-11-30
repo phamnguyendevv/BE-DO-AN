@@ -111,18 +111,15 @@ export class EnvironmentConfigService
   }
 
   getSepayBank(): string {
-    return this.configService.get<string>('SEPAY_BANK') || 'MBBank'
+    return this.configService.get<string>('SEPAY_BANK') || ''
   }
 
   getSepayAccount(): string {
-    return this.configService.get<string>('SEPAY_ACCOUNT') || '00977512982'
+    return this.configService.get<string>('SEPAY_ACCOUNT') || ''
   }
 
   getSepayAccountName(): string {
-    return (
-      this.configService.get<string>('SEPAY_ACCOUNT_NAME') ||
-      'PHAM TRUNG NGUYEN'
-    )
+    return this.configService.get<string>('SEPAY_ACCOUNT_NAME') || ''
   }
 
   getSepayWebhookSecret(): string {

@@ -152,3 +152,6 @@ jobs:
             echo "Backend health check failed!" >&2
             docker compose logs --tail=50 nestjs >&2 || true
             exit 1
+
+      - name: Check public domain health
+        run: curl -fsS https://api.zymail.site/api/v1/health

@@ -16,6 +16,7 @@ import { BookstoreOrder } from '@infrastructure/databases/postgresql/entities/bo
 import { PaymentTransaction } from '@infrastructure/databases/postgresql/entities/payment-transaction.entity'
 import { BookstoreOrderRepository } from '@infrastructure/databases/postgresql/repositories/bookstore-order.repository'
 import { PaymentTransactionRepository } from '@infrastructure/databases/postgresql/repositories/payment-transaction.repository'
+import { JwtModule } from '@infrastructure/services/jwt/jwt.module'
 
 import { SystemSettingsModule } from './system-settings.module'
 
@@ -23,6 +24,7 @@ import { SystemSettingsModule } from './system-settings.module'
   imports: [
     TypeOrmModule.forFeature([BookstoreOrder, PaymentTransaction]),
     EnvironmentConfigModule,
+    JwtModule,
     SystemSettingsModule,
   ],
   controllers: [SePayController],

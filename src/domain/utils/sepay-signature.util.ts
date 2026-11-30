@@ -3,7 +3,7 @@ import * as crypto from 'crypto'
 export interface VerifySepaySignatureParams {
   secret: string
   rawBody?: string | Buffer
-  payload?: any
+  payload?: unknown
   signature?: string
   xSignature?: string
   timestamp?: string | number
@@ -22,6 +22,12 @@ export function createSepayHmac(
   const content = typeof data === 'string' ? data : data.toString('utf-8')
   const payloadToSign = timestamp ? `${timestamp}.${content}` : content
   return crypto.createHmac('sha256', secret).update(payloadToSign).digest('hex')
+}
+
+function safeEqualSecret(actual: string, expected: string): boolean {
+  const actualHash = crypto.createHash('sha256').update(actual).digest()
+  const expectedHash = crypto.createHash('sha256').update(expected).digest()
+  return crypto.timingSafeEqual(actualHash, expectedHash)
 }
 
 /**
@@ -58,14 +64,12 @@ export function verifySepayWebhookSignature({
       .trim()
       .replace(/^["']|["']$/g, '')
       .trim()
-    if (cleanAuth === cleanSecret || trimmedAuth === cleanSecret) {
+    if (
+      (cleanAuth && safeEqualSecret(cleanAuth, cleanSecret)) ||
+      safeEqualSecret(trimmedAuth, cleanSecret)
+    ) {
       return true
     }
-  }
-
-  // 2. Direct secret match via signature header
-  if (cleanSig && cleanSig === cleanSecret) {
-    return true
   }
 
   // 3. HMAC-SHA256 signature verification against raw body or payload

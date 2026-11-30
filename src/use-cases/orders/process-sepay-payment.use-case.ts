@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 
-import { DataSource, ILike } from 'typeorm'
+import { DataSource } from 'typeorm'
 
 import { ISePayWebhookInput } from '@domain/entities/bookstore-order.entity'
 import {
@@ -36,6 +36,12 @@ export interface ProcessSepayResult {
   error?: string
 }
 
+const NON_PAYABLE_ORDER_STATUSES: ReadonlySet<string> = new Set([
+  OrderStatusEnum.Cancelled,
+  OrderStatusEnum.Returned,
+  OrderStatusEnum.Failed,
+])
+
 @Injectable()
 export class ProcessSepayPaymentUseCase {
   private readonly logger = new Logger(ProcessSepayPaymentUseCase.name)
@@ -53,6 +59,71 @@ export class ProcessSepayPaymentUseCase {
     private readonly paymentGateway?: IPaymentGateway,
   ) {}
 
+  private extractOrderCodeCandidates(payload: ISePayWebhookInput): {
+    candidates: string[]
+    primaryOrderCode?: string
+  } {
+    const primaryText = `${payload.content || ''} ${payload.code || ''}`
+    const fullText = `${primaryText} ${payload.description || ''}`
+    this.logger.log(`Scanning text for order code: "${fullText.trim()}"`)
+
+    const prefixedMatch = fullText.match(/(DH|ORD)[-_]?(\d+(?:-\d+)?)/i)
+    if (prefixedMatch) {
+      const prefix = prefixedMatch[1].toUpperCase()
+      const core = prefixedMatch[2]
+      const compactCore = core.replace(/-/g, '')
+      const rawUpper = prefixedMatch[0].toUpperCase()
+      const primaryOrderCode = `${prefix}-${core}`
+
+      const candidates = Array.from(
+        new Set([
+          rawUpper,
+          primaryOrderCode,
+          `${prefix}${compactCore}`,
+          `DH-${core}`,
+          `DH${compactCore}`,
+          `ORD-${core}`,
+          `ORD${compactCore}`,
+        ]),
+      )
+
+      return { candidates, primaryOrderCode }
+    }
+
+    const numericMatch = primaryText.match(/\b(\d{4,10})\b/)
+    if (numericMatch) {
+      const digits = numericMatch[1]
+      const primaryOrderCode = `DH-${digits}`
+      const candidates = Array.from(
+        new Set([
+          digits,
+          `DH-${digits}`,
+          `DH${digits}`,
+          `ORD-${digits}`,
+          `ORD${digits}`,
+        ]),
+      )
+      return { candidates, primaryOrderCode }
+    }
+
+    return { candidates: [] }
+  }
+
+  private resolveIdempotencyKey(payload: ISePayWebhookInput): string {
+    const ref = String(payload.referenceCode || '').trim()
+    if (ref) return ref
+
+    if (
+      payload.id !== undefined &&
+      payload.id !== null &&
+      String(payload.id).trim() !== ''
+    ) {
+      return `sepay:${String(payload.id).trim()}`
+    }
+
+    return ''
+  }
+
   async execute(payload: ISePayWebhookInput): Promise<ProcessSepayResult> {
     this.logger.log(`SePay Webhook received: ${JSON.stringify(payload)}`)
 
@@ -63,38 +134,9 @@ export class ProcessSepayPaymentUseCase {
       }
     }
 
-    const textToSearch = `${payload.content || ''} ${payload.description || ''} ${payload.code || ''} ${payload.referenceCode || ''}`
-    this.logger.log(`Scanning text for order code: "${textToSearch}"`)
-
-    const ordMatch = textToSearch.match(/ORD[-_]?\d+/i)
-    const dhMatch = textToSearch.match(/DH[-_]?\d+/i)
-    const numMatch = textToSearch.match(/\b\d{4,8}\b/)
-
-    let rawCode = ''
-    let codeWithHyphen = ''
-    let codeWithoutHyphen = ''
-    let extractedDigits = ''
-
-    if (dhMatch) {
-      rawCode = dhMatch[0].toUpperCase()
-      extractedDigits = rawCode.replace(/\D/g, '')
-      codeWithHyphen = `DH-${extractedDigits}`
-      codeWithoutHyphen = `DH${extractedDigits}`
-    } else if (ordMatch) {
-      rawCode = ordMatch[0].toUpperCase()
-      extractedDigits = rawCode.replace(/\D/g, '')
-      codeWithHyphen = `ORD-${extractedDigits}`
-      codeWithoutHyphen = `ORD${extractedDigits}`
-    } else if (numMatch) {
-      rawCode = numMatch[0]
-      extractedDigits = rawCode
-      codeWithHyphen = `DH-${rawCode}`
-      codeWithoutHyphen = `DH${rawCode}`
-    }
-
-    const referenceCode = String(
-      payload.referenceCode || payload.code || payload.id || '',
-    ).trim()
+    const { candidates: codeCandidates, primaryOrderCode } =
+      this.extractOrderCodeCandidates(payload)
+    const referenceCode = this.resolveIdempotencyKey(payload)
 
     const configuredAccount = (
       await this.settingsService.getSepaySettings()
@@ -127,33 +169,48 @@ export class ProcessSepayPaymentUseCase {
 
       let order: BookstoreOrder | null = null
 
-      if (extractedDigits) {
-        order = await queryRunner.manager.findOne(BookstoreOrder, {
-          where: [
-            { orderCode: codeWithHyphen },
-            { orderCode: codeWithoutHyphen },
-            { orderCode: `ORD-${extractedDigits}` },
-            { orderCode: `ORD${extractedDigits}` },
-            { orderCode: rawCode },
-            { orderCode: ILike(`%${extractedDigits}%`) },
-            { trackingCode: codeWithHyphen },
-            { trackingCode: codeWithoutHyphen },
-          ],
-          lock: { mode: 'pessimistic_write' },
-        })
+      if (codeCandidates.length > 0) {
+        order = await queryRunner.manager
+          .createQueryBuilder(BookstoreOrder, 'order')
+          .setLock('pessimistic_write')
+          .where(
+            'UPPER(order.orderCode) IN (:...candidates) OR UPPER(order.trackingCode) IN (:...candidates)',
+            { candidates: codeCandidates },
+          )
+          .getOne()
       }
 
       const transferAmount = Number(payload.transferAmount || 0)
 
       if (!order && transferAmount > 0) {
-        order = await queryRunner.manager.findOne(BookstoreOrder, {
-          where: [
-            { payment: PaymentStatusEnum.Unpaid, total: transferAmount },
-            { status: OrderStatusEnum.Pending, total: transferAmount },
-          ],
-          order: { createdAt: 'DESC' },
-          lock: { mode: 'pessimistic_write' },
-        })
+        const amountMatches = await queryRunner.manager
+          .createQueryBuilder(BookstoreOrder, 'order')
+          .setLock('pessimistic_write')
+          .where('order.status = :status', { status: OrderStatusEnum.Pending })
+          .andWhere('order.payment = :payment', {
+            payment: PaymentStatusEnum.Unpaid,
+          })
+          .andWhere('order.total = :total', { total: transferAmount })
+          .andWhere('(order.expiresAt IS NULL OR order.expiresAt > :now)', {
+            now: new Date(),
+          })
+          .orderBy('order.createdAt', 'DESC')
+          .take(2)
+          .getMany()
+
+        if (amountMatches.length === 1) {
+          order = amountMatches[0]
+        } else if (amountMatches.length > 1) {
+          await queryRunner.rollbackTransaction()
+          this.logger.warn(
+            `Ambiguous SePay transfer of ${transferAmount}đ matched multiple pending unpaid orders without order code`,
+          )
+          return {
+            success: false,
+            message:
+              'Có nhiều đơn hàng chờ thanh toán cùng số tiền, cần ghi rõ mã đơn hàng trong nội dung chuyển khoản',
+          }
+        }
       }
 
       if (!order) {
@@ -164,7 +221,7 @@ export class ProcessSepayPaymentUseCase {
         return {
           success: false,
           message: 'Không tìm thấy đơn hàng khớp với nội dung chuyển khoản',
-          orderCode: codeWithHyphen || undefined,
+          orderCode: primaryOrderCode,
         }
       }
 
@@ -195,6 +252,18 @@ export class ProcessSepayPaymentUseCase {
           success: false,
           message:
             'Đơn POS đã hết thời gian hoặc không còn ở trạng thái chờ thanh toán',
+          orderCode: order.orderCode,
+          status: String(order.status),
+          payment: String(order.payment),
+          total: orderTotal,
+        }
+      }
+
+      if (NON_PAYABLE_ORDER_STATUSES.has(String(order.status))) {
+        await queryRunner.rollbackTransaction()
+        return {
+          success: false,
+          message: `Đơn hàng đang ở trạng thái ${order.status}, không thể xác nhận thanh toán`,
           orderCode: order.orderCode,
           status: String(order.status),
           payment: String(order.payment),
@@ -254,7 +323,7 @@ export class ProcessSepayPaymentUseCase {
         fromPayment: previousPayment,
         toPayment: PaymentStatusEnum.Paid,
         title: 'Xác nhận thanh toán tự động qua SePay QR',
-        note: `Nhận ${transferAmount.toLocaleString('vi-VN')}đ qua SePay (${payload.gateway || 'Ngân hàng'}). Mã tham chiếu: ${payload.referenceCode || payload.code || 'N/A'}. Nội dung: "${payload.content || ''}". Trạng thái đơn: ${previousStatus} → ${updatedOrder.status}.`,
+        note: `Nhận ${transferAmount.toLocaleString('vi-VN')}đ qua SePay (${payload.gateway || 'Ngân hàng'}). Mã tham chiếu: ${referenceCode || payload.code || 'N/A'}. Nội dung: "${payload.content || ''}". Trạng thái đơn: ${previousStatus} → ${updatedOrder.status}.`,
         actor: 'SePay Webhook',
         actorRole: 'WEBHOOK',
         metadata: {
@@ -264,7 +333,7 @@ export class ProcessSepayPaymentUseCase {
           transactionDate: payload.transactionDate,
           accountNumber: payload.accountNumber,
           content: payload.content,
-          referenceCode: payload.referenceCode || payload.code,
+          referenceCode: referenceCode || payload.code,
         },
       })
       await queryRunner.manager.save(OrderHistory, history)
@@ -306,13 +375,24 @@ export class ProcessSepayPaymentUseCase {
         payment: String(updatedOrder.payment),
         total: Number(updatedOrder.total),
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       await queryRunner.rollbackTransaction()
+      const errObj = error as { code?: string; message?: string }
+      if (errObj?.code === '23505' && referenceCode) {
+        this.logger.warn(
+          `SePay Webhook concurrent duplicate referenceCode: ${referenceCode}`,
+        )
+        return {
+          success: true,
+          message: 'Giao dịch đã được xử lý trước đó (Idempotency duplicate)',
+          orderCode: primaryOrderCode,
+        }
+      }
       this.logger.error('Lỗi khi xử lý SePay Webhook:', error)
       return {
         success: false,
         message: 'Lỗi khi xử lý SePay Webhook',
-        error: error.message,
+        error: errObj?.message || 'Unknown error',
       }
     } finally {
       await queryRunner.release()

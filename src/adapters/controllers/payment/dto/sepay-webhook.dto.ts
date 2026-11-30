@@ -1,10 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger'
 
+import { Type } from 'class-transformer'
 import { IsNumber, IsOptional, IsString } from 'class-validator'
 
 export class SePayWebhookDto {
   @ApiProperty({ required: false })
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   id?: number
 
@@ -35,11 +37,13 @@ export class SePayWebhookDto {
 
   @ApiProperty({ required: false })
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   transferAmount?: number
 
   @ApiProperty({ required: false })
   @IsOptional()
+  @Type(() => Number)
   @IsNumber()
   accumulated?: number
 

@@ -28,19 +28,27 @@ export class GetSepayOrderStatusUseCase {
 
   async execute(orderCode: string): Promise<GetSepayOrderStatusResult> {
     const cleanCode = (orderCode || '').trim().toUpperCase()
-    const digits = cleanCode.replace(/\D/g, '')
-    const variants = [
-      cleanCode,
-      `DH-${digits}`,
-      `ORD-${digits}`,
-      `DH${digits}`,
-      `ORD${digits}`,
-    ].filter(Boolean)
+    const codeMatch = cleanCode.match(/^(?:ORD|DH)[-_]?(\d+(?:-\d+)?)$/)
+    const numericOnly = /^\d+(?:-\d+)?$/.test(cleanCode) ? cleanCode : ''
+    const coreCode = codeMatch?.[1] || numericOnly
 
-    const order = await this.orderRepository.findOrderByCodeVariants(
-      variants,
-      digits,
+    const variants = Array.from(
+      new Set(
+        [
+          cleanCode,
+          ...(coreCode
+            ? [
+                `DH-${coreCode}`,
+                `ORD-${coreCode}`,
+                `DH${coreCode.replace(/-/g, '')}`,
+                `ORD${coreCode.replace(/-/g, '')}`,
+              ]
+            : []),
+        ].filter(Boolean),
+      ),
     )
+
+    const order = await this.orderRepository.findOrderByCodeVariants(variants)
 
     if (!order) {
       return {
