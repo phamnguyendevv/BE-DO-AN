@@ -81,6 +81,19 @@ export class PaymentGateway
     this.logger.log(`Client disconnected from PaymentGateway: ${client.id}`)
   }
 
+  private getOrderRooms(orderCode: string): {
+    primaryRoom: string
+    allRooms: string[]
+  } {
+    const trimmed = orderCode.trim()
+    const compact = trimmed.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    const primaryRoom = `order_${trimmed}`
+    const allRooms = Array.from(
+      new Set([primaryRoom, compact ? `order_${compact}` : ''].filter(Boolean)),
+    )
+    return { primaryRoom, allRooms }
+  }
+
   @SubscribeMessage('subscribe_order')
   handleSubscribeOrder(
     @ConnectedSocket() client: Socket,
@@ -88,10 +101,12 @@ export class PaymentGateway
   ) {
     const orderCode = data?.orderCode?.trim()
     if (orderCode) {
-      const room = `order_${orderCode}`
-      void client.join(room)
-      this.logger.log(`Client ${client.id} joined room ${room}`)
-      return { status: 'subscribed', room }
+      const { primaryRoom, allRooms } = this.getOrderRooms(orderCode)
+      void client.join(allRooms)
+      this.logger.log(
+        `Client ${client.id} joined room(s) ${allRooms.join(', ')}`,
+      )
+      return { status: 'subscribed', room: primaryRoom }
     }
   }
 
@@ -102,10 +117,10 @@ export class PaymentGateway
   ) {
     const orderCode = data?.orderCode?.trim()
     if (orderCode) {
-      const room = `order_${orderCode}`
-      await client.leave(room)
-      this.logger.log(`Client ${client.id} left room ${room}`)
-      return { status: 'unsubscribed', room }
+      const { primaryRoom, allRooms } = this.getOrderRooms(orderCode)
+      await Promise.all(allRooms.map((room) => client.leave(room)))
+      this.logger.log(`Client ${client.id} left room(s) ${allRooms.join(', ')}`)
+      return { status: 'unsubscribed', room: primaryRoom }
     }
   }
 
@@ -115,9 +130,9 @@ export class PaymentGateway
       return
     }
 
-    const room = `order_${payload.orderCode}`
+    const { allRooms } = this.getOrderRooms(payload.orderCode)
 
-    this.server.to(room).emit('payment_success', payload)
+    this.server.to(allRooms).emit('payment_success', payload)
 
     this.server
       .to(AUTHENTICATED_PAYMENTS_ROOM)

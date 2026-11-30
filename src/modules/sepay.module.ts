@@ -39,7 +39,7 @@ import { SystemSettingsModule } from './system-settings.module'
     },
     {
       provide: PAYMENT_GATEWAY,
-      useClass: PaymentGateway,
+      useExisting: PaymentGateway,
     },
     GetSepayOrderStatusUseCase,
     ProcessSepayPaymentUseCase,
