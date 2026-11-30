@@ -45,8 +45,3 @@ export interface IVerifyOtpInput {
   email: string
   inputOtp: string
 }
-
-export interface IOauthLoginInput {
-  email: string
-  name: string
-}

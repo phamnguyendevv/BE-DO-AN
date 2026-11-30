@@ -1,10 +1,8 @@
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 
-import { IAuth2Config } from '@domain/config/auth2.interface'
 import { IDatabaseConfig } from '@domain/config/database.interface'
 import { IJwtConfig } from '@domain/config/jwt.interface'
-import { INodeMailerConfig } from '@domain/config/node-mailer.interface'
 import { ISepayConfig } from '@domain/config/sepay.interface'
 
 @Injectable()
@@ -12,8 +10,6 @@ export class EnvironmentConfigService
   implements
     IDatabaseConfig,
     IJwtConfig,
-    INodeMailerConfig,
-    IAuth2Config,
     ISepayConfig
 {
   constructor(private readonly configService: ConfigService) {}
@@ -76,38 +72,6 @@ export class EnvironmentConfigService
 
   getJwtRefreshExpirationTime(): string {
     return this.configService.get<string>('JWT_REFRESH_EXPIRATION_TIME') || ''
-  }
-
-  getHostNodeMailer(): string {
-    return this.configService.get<string>('NODEMAILER_HOST') || ''
-  }
-  getPortNodeMailer(): number {
-    return this.configService.get<number>('NODEMAILER_PORT') || 587
-  }
-
-  getEmailUsername(): string {
-    return this.configService.get<string>('EMAIL_USERNAME') || ''
-  }
-  getEmailPassword(): string {
-    return this.configService.get<string>('EMAIL_PASSWORD') || ''
-  }
-
-  getClientUrl(): string {
-    return this.configService.get<string>('GOOGLE_CALLBACK_URL') || ''
-  }
-  getGoogleClientId(): string {
-    return this.configService.get<string>('GOOGLE_CLIENT_ID') || ''
-  }
-  getGoogleClientSecret(): string {
-    return this.configService.get<string>('GOOGLE_CLIENT_SECRET') || ''
-  }
-
-  getRedisUrl(): string {
-    return this.configService.get<string>('REDIS_URL') || ''
-  }
-
-  getFEUrl(): string {
-    return this.configService.get<string>('FRONTEND_URL') || ''
   }
 
   getSepayBank(): string {

@@ -4,7 +4,6 @@ import { PassportModule } from '@nestjs/passport'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
 import { TypeOrmModule } from '@nestjs/typeorm'
 
-import { MailerModule } from '@infrastructure/services/mailer/mailer.module'
 import { RedisModule } from '@infrastructure/services/redis/redis.module'
 
 import { ActivityLogsModule } from '@modules/activity-logs.module'
@@ -37,7 +36,6 @@ import { HealthModule } from './modules/health.module'
 @Module({
   imports: [
     EnvironmentConfigModule,
-    MailerModule,
     ThrottlerModule.forRoot([
       {
         name: 'short',

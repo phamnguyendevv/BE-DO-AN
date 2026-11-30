@@ -13,10 +13,6 @@ import {
   IBcryptService,
 } from '@domain/services/bcrypt.interface'
 import {
-  IMailerService,
-  MAILER_SERVICE,
-} from '@domain/services/mailer.interface'
-import {
   IRedisCacheService,
   REDIS_SERVICE,
 } from '@domain/services/redis.interface'
@@ -30,8 +26,6 @@ export class RegisterUseCase {
     private readonly userRepository: IUserRepositoryInterface,
     @Inject(EXCEPTIONS)
     private readonly exceptionsService: IException,
-    @Inject(MAILER_SERVICE)
-    private readonly mailerService: IMailerService,
     @Inject(REDIS_SERVICE)
     private readonly redisService: IRedisCacheService,
   ) {}
@@ -104,18 +98,6 @@ export class RegisterUseCase {
         300,
       ),
     ])
-
-    // Gửi email xác thực trong background, không block API response
-    this.mailerService
-      .sendMail(
-        trimmedEmail,
-        'Verify your email',
-        `Otp for verifying your email is: ${otp}`,
-      )
-      .catch((err) => {
-        // eslint-disable-next-line no-console
-        console.error('Failed to send verification email:', err)
-      })
 
     return {
       message: 'User registered successfully',

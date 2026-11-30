@@ -45,7 +45,6 @@ describe('AuthController', () => {
       mockUseCase as any,
       mockUseCase as any,
       mockUseCase as any,
-      mockUseCase as any,
     )
   }
 

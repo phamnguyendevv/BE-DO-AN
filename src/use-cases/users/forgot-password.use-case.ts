@@ -1,19 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common'
 
-import { text } from 'stream/consumers'
-
 import { EXCEPTIONS, IException } from '@domain/exceptions/exceptions.interface'
 import {
   IUserRepositoryInterface,
   USER_REPOSITORY,
 } from '@domain/repositories/user.repository.interface'
-import { MAILER_SERVICE } from '@domain/services/mailer.interface'
 import {
   IRedisCacheService,
   REDIS_SERVICE,
 } from '@domain/services/redis.interface'
-
-import { NodeMailerService } from '@infrastructure/services/mailer/mailer.service'
 
 @Injectable()
 export class ForgotPasswordUseCase {
@@ -22,8 +17,6 @@ export class ForgotPasswordUseCase {
     private readonly userRepository: IUserRepositoryInterface,
     @Inject(EXCEPTIONS)
     private readonly exceptionsService: IException,
-    @Inject(MAILER_SERVICE)
-    private readonly nodeMailerService: NodeMailerService,
     @Inject(REDIS_SERVICE)
     private readonly redisService: IRedisCacheService,
   ) {}
@@ -38,11 +31,6 @@ export class ForgotPasswordUseCase {
 
     await this.redisService.setValue(key, otp, 600)
 
-    await this.nodeMailerService.sendMail(
-      email,
-      `Send Otp for App Scheduling:`,
-      `Your OTP is: ${otp}. It will expire in 1 minutes.`,
-    )
     return 'Otp sent successfully'
   }
 

@@ -20,7 +20,6 @@ import { Throttle } from '@nestjs/throttler'
 import { CookieOptions, Response } from 'express'
 
 import { CheckUserExistenceUseCase } from '@use-cases/auth/check-user-existence.use-case'
-import { LoginOauthUseCase } from '@use-cases/auth/login-oauth.use-case'
 import { LoginUseCase } from '@use-cases/auth/login.use-case'
 import { RefreshUseCase } from '@use-cases/auth/refresh.use-case'
 import { RegisterUseCase } from '@use-cases/auth/register.use-case'
@@ -34,7 +33,6 @@ import { EnvironmentConfigService } from '@infrastructure/config/environment/env
 
 import { ApiResponseType } from '../common/decorators/swagger-response.decorator'
 import { User } from '../common/decorators/user.decorator'
-import { GoogleOauthGuard } from '../common/guards/google-oauth.guard'
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard'
 import JwtRefreshGuard from '../common/guards/jwt-refresh.guard'
 import { getCookieOptions } from '../common/helpers/cookie.helper'
@@ -68,7 +66,6 @@ export class AuthController {
     private readonly forgotPasswordUseCase: ForgotPasswordUseCase,
     private readonly resetPasswordUsseCase: ResetPasswordUseCase,
     private readonly verifyResetOtpUseCase: VerifyResetOtpUseCase,
-    private readonly loginOauthUseCase: LoginOauthUseCase,
     private readonly verifyEmailUseCase: VerifyEmailUseCase,
     private readonly sendVerifyEmailUseCase: SendVerifyEmailUseCase,
   ) {}
@@ -252,29 +249,5 @@ export class AuthController {
       sendVerifyEmailDto.email,
     )
     return isSent
-  }
-
-  @Get('google')
-  @UseGuards(GoogleOauthGuard)
-  async auth() {}
-
-  @Get('google/callback')
-  @UseGuards(GoogleOauthGuard)
-  @ApiOperation({
-    summary: 'Google OAuth callback',
-    description: 'Callback endpoint for Google OAuth authentication',
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'User authenticated successfully',
-  })
-  @ApiResponse({ status: 401, description: 'Unauthorized' })
-  async googleAuthCallback(
-    @User() user: { email: string; name: string },
-    @Res() res: Response,
-  ) {
-    const tokens = await this.loginOauthUseCase.execute(user)
-
-    res.redirect(tokens.url)
   }
 }
