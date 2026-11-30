@@ -1,0 +1,20 @@
+{
+  "plugins": ["@trivago/prettier-plugin-sort-imports"],
+  "singleQuote": true,
+  "semi": false,
+  "trailingComma": "all",
+  "endOfLine": "lf",
+  "importOrderParserPlugins": ["typescript", "decorators-legacy"],
+  "importOrderSeparation": true,
+  "importOrderSortSpecifiers": true,
+  "importOrder": [
+    "^@nestjs(.*)$",
+    "<THIRD_PARTY_MODULES>",
+    "@domain",
+    "@use-cases",
+    "@adapters",
+    "@infrastructure",
+    "@modules",
+    "^[./]"
+  ]
+}

@@ -1,0 +1,17 @@
+
+services:
+  nestjs:
+    image: ghcr.io/YOUR_GITHUB_USERNAME/YOUR_REPOSITORY:latest
+    container_name: nestjs-app
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:3000:3000"
+
+    env_file:
+      - .env
+
+    environment:
+      NODE_ENV: production
+      PORT: 3000
