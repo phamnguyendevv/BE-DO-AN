@@ -132,7 +132,7 @@ async function bootstrap() {
     console.error('User seeding failed:', err)
   }
 
-  await app.listen(3000)
+  await app.listen(Number(process.env.PORT) || 3000)
 }
 
 bootstrap().catch((error) => {

@@ -1,7 +1,7 @@
 
 services:
   nestjs:
-    image: ghcr.io/YOUR_GITHUB_USERNAME/YOUR_REPOSITORY:latest
+    image: ghcr.io/phamnguyendevv/be-do-an:latest
     container_name: nestjs-app
 
     restart: unless-stopped
