@@ -3,6 +3,7 @@ import { ApiProperty } from '@nestjs/swagger'
 import { Type } from 'class-transformer'
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsNotEmpty,
   IsNumber,
@@ -129,4 +130,22 @@ export class CreateBookstoreOrderDto {
   @IsOptional()
   @IsEnum(PaymentStatusEnum)
   payment?: PaymentStatusEnum
+
+  @ApiProperty({
+    example: 'ext-1733030000-abc123',
+    required: false,
+    description: 'Khóa chống tạo trùng khi double-click hoặc retry mạng',
+  })
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string
+
+  @ApiProperty({
+    example: false,
+    required: false,
+    description: 'Bỏ qua cảnh báo trùng đơn nếu nhân viên đã xác nhận tạo đơn mới',
+  })
+  @IsOptional()
+  @IsBoolean()
+  forceCreate?: boolean
 }

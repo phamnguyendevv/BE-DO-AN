@@ -119,7 +119,9 @@ export class PaymentGateway
     if (orderCode) {
       const { primaryRoom, allRooms } = this.getOrderRooms(orderCode)
       await Promise.all(allRooms.map((room) => client.leave(room)))
-      this.logger.log(`Client ${client.id} left room(s) ${allRooms.join(', ')}`)
+      this.logger.log(
+        `Client ${client.id} left room(s) ${allRooms.join(', ')}`,
+      )
       return { status: 'unsubscribed', room: primaryRoom }
     }
   }

@@ -1,6 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { ConflictException, Inject, Injectable, Optional } from '@nestjs/common'
 
 import { DataSource } from 'typeorm'
+
+import { CheckDuplicateOrderUseCase } from '@use-cases/orders/check-duplicate-order.use-case'
 
 import {
   BookstoreOrderEntity,
@@ -48,6 +50,8 @@ export class CreateBookstoreOrderUseCase {
     @Inject(REDIS_SERVICE)
     private readonly redisService: IRedisCacheService,
     private readonly dataSource: DataSource,
+    @Optional()
+    private readonly checkDuplicateOrderUseCase?: CheckDuplicateOrderUseCase,
   ) {}
 
   async execute(dto: CreateOrderInput): Promise<BookstoreOrderEntity> {
@@ -63,6 +67,62 @@ export class CreateBookstoreOrderUseCase {
         type: 'OrderValidationException',
         message: 'Đơn hàng phải có ít nhất 1 sản phẩm',
       })
+    }
+
+    const idempotencyKey = dto.idempotencyKey?.trim()
+    const idempotencyCacheKey = idempotencyKey
+      ? `order:idempotency:${idempotencyKey}`
+      : ''
+    if (idempotencyCacheKey) {
+      try {
+        const cachedOrder =
+          await this.redisService.getValue<BookstoreOrderEntity>(
+            idempotencyCacheKey,
+          )
+        if (cachedOrder?.orderCode) {
+          return cachedOrder
+        }
+      } catch {
+        // Bỏ qua lỗi cache đọc idempotency để không chặn luồng chính
+      }
+    }
+
+    const isPosOrder =
+      dto.shippingMethod?.includes('POS') ||
+      dto.shippingMethod?.includes('quầy') ||
+      dto.status === OrderStatusEnum.Delivered
+
+    if (
+      !isPosOrder &&
+      !dto.forceCreate &&
+      this.checkDuplicateOrderUseCase
+    ) {
+      const incomingSubtotal = dto.items.reduce(
+        (s, it) => s + Number(it.price || 0) * Number(it.quantity || 1),
+        0,
+      )
+      const incomingTotal = Math.max(
+        0,
+        incomingSubtotal - (dto.discount || 0) + (dto.shippingFee || 0),
+      )
+
+      const dupResult = await this.checkDuplicateOrderUseCase.execute({
+        customerPhone: dto.customerPhone,
+        items: dto.items,
+        total: incomingTotal,
+        windowHours: 24,
+      })
+
+      const exactMatch = dupResult.matchedOrders.find(
+        (m) => m.matchType === 'EXACT',
+      )
+      if (exactMatch) {
+        throw new ConflictException({
+          type: 'DuplicateOrderException',
+          message: `${exactMatch.reason}. Vui lòng kiểm tra lại hoặc xác nhận tạo đơn mới.`,
+          duplicateOrder: exactMatch,
+        })
+      }
     }
 
     const queryRunner = this.dataSource.createQueryRunner()
@@ -272,6 +332,14 @@ export class CreateBookstoreOrderUseCase {
       )
 
       await queryRunner.commitTransaction()
+
+      if (idempotencyCacheKey) {
+        try {
+          await this.redisService.setValue(idempotencyCacheKey, savedOrder, 600)
+        } catch {
+          // Không chặn phản hồi nếu ghi cache idempotency lỗi
+        }
+      }
 
       await this.redisService.delPattern('orders:*')
       await this.redisService.delPattern('books:*')

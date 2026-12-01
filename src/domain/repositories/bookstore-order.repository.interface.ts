@@ -38,5 +38,9 @@ export interface IBookstoreOrderRepositoryInterface {
     digits?: string,
   ): Promise<BookstoreOrderEntity | null>
   findUnpaidOrderByAmount(amount: number): Promise<BookstoreOrderEntity | null>
+  findRecentOrdersByPhone(
+    phoneVariants: string[],
+    since: Date,
+  ): Promise<BookstoreOrderEntity[]>
   count(): Promise<number>
 }

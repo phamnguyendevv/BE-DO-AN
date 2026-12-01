@@ -8,6 +8,7 @@ import { ORDER_HISTORY_REPOSITORY } from '@domain/repositories/order-history.rep
 import { STOCK_MOVEMENT_REPOSITORY } from '@domain/repositories/stock-movement.repository.interface'
 
 import { AddOrderHistoryNoteUseCase } from '@use-cases/orders/add-order-history-note.use-case'
+import { CheckDuplicateOrderUseCase } from '@use-cases/orders/check-duplicate-order.use-case'
 import { CreateBookstoreOrderUseCase } from '@use-cases/orders/create-order.use-case'
 import { ExpirePendingPosOrdersService } from '@use-cases/orders/expire-pending-pos-orders.service'
 import { GetDetailBookstoreOrderUseCase } from '@use-cases/orders/get-detail-order.use-case'
@@ -66,6 +67,7 @@ import { CaslModule } from '@infrastructure/services/casl/casl.module'
       useClass: ExceptionsService,
     },
     GetListBookstoreOrdersUseCase,
+    CheckDuplicateOrderUseCase,
     CreateBookstoreOrderUseCase,
     ExpirePendingPosOrdersService,
     GetDetailBookstoreOrderUseCase,
@@ -79,6 +81,7 @@ import { CaslModule } from '@infrastructure/services/casl/casl.module'
   exports: [
     BOOKSTORE_ORDER_REPOSITORY,
     ORDER_HISTORY_REPOSITORY,
+    CheckDuplicateOrderUseCase,
     CreateBookstoreOrderUseCase,
   ],
 })

@@ -22,9 +22,12 @@ import {
   IBookstoreOrderRepositoryInterface,
 } from '@domain/repositories/bookstore-order.repository.interface'
 
+import { CheckDuplicateOrderUseCase } from '@use-cases/orders/check-duplicate-order.use-case'
 import { CreateBookstoreOrderUseCase } from '@use-cases/orders/create-order.use-case'
 
 import { CreateBookstoreOrderDto } from '@adapters/controllers/orders/dto/create-order.dto'
+
+import { CheckDuplicateOrderDto } from './dto/check-duplicate-order.dto'
 
 import {
   AddressVerificationResult,
@@ -55,6 +58,7 @@ export class AssistantController {
   constructor(
     private geminiParserService: GeminiParserService,
     private createOrderUseCase: CreateBookstoreOrderUseCase,
+    private checkDuplicateOrderUseCase: CheckDuplicateOrderUseCase,
     @Inject(BOOKSTORE_ORDER_REPOSITORY)
     private orderRepository: IBookstoreOrderRepositoryInterface,
     private ghnService: GhnService,
@@ -161,6 +165,28 @@ export class AssistantController {
     )
   }
 
+  @Post('check-duplicate')
+  @ApiOperation({
+    summary:
+      'Check if customer phone/items already have a recent non-cancelled order to prevent duplicate orders',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Duplicate order check result with matched orders',
+  })
+  async checkDuplicateOrder(@Body() body: CheckDuplicateOrderDto) {
+    const result = await this.checkDuplicateOrderUseCase.execute({
+      customerPhone: body.customerPhone,
+      items: body.items,
+      total: body.total,
+      windowHours: body.windowHours,
+    })
+    return {
+      success: true,
+      data: result,
+    }
+  }
+
   @Post('create-order')
   @ApiOperation({
     summary:
@@ -202,24 +228,26 @@ export class AssistantController {
     if (!body.orderCode || !body.trackingCode) {
       return { success: false, error: 'Thiếu orderCode hoặc trackingCode' }
     }
-    const order = await this.orderRepository.findOrderByCode(body.orderCode)
+    const orderCode = body.orderCode.trim().toUpperCase()
+    const trackingCode = body.trackingCode.trim().toUpperCase()
+    const order = await this.orderRepository.findOrderByCode(orderCode)
     if (!order) {
       return {
         success: false,
-        error: `Không tìm thấy đơn hàng mã ${body.orderCode}`,
+        error: `Không tìm thấy đơn hàng mã ${orderCode}`,
       }
     }
     await this.orderRepository.updateOrder(
       { id: order.id },
       {
-        trackingCode: body.trackingCode,
+        trackingCode,
         ...(body.shippingMethod ? { shippingMethod: body.shippingMethod } : {}),
       },
     )
     return {
       success: true,
-      orderCode: body.orderCode,
-      trackingCode: body.trackingCode,
+      orderCode,
+      trackingCode,
     }
   }
 
@@ -229,5 +257,13 @@ export class AssistantController {
   })
   async trackSpxFromExtension(@Param('trackingCode') trackingCode: string) {
     return await this.spxService.trackOrder(trackingCode)
+  }
+
+  @Post('sync-spx/:trackingCode')
+  @ApiOperation({
+    summary: 'Đồng bộ trạng thái đơn hàng từ SPX về hệ thống từ extension',
+  })
+  async syncSpxFromExtension(@Param('trackingCode') trackingCode: string) {
+    return await this.spxService.syncOrderStatus(trackingCode)
   }
 }

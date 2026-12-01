@@ -40,9 +40,7 @@ export class ResponseInterceptor<T>
 {
   private shouldSkipWrap(context: ExecutionContext): boolean {
     const handler =
-      typeof context.getHandler === 'function'
-        ? context.getHandler()
-        : undefined
+      typeof context.getHandler === 'function' ? context.getHandler() : undefined
     const targetClass =
       typeof context.getClass === 'function' ? context.getClass() : undefined
 

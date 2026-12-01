@@ -174,6 +174,46 @@ export class BookstoreOrderRepository
     return order ?? null
   }
 
+  async findRecentOrdersByPhone(
+    phoneVariants: string[],
+    since: Date,
+  ): Promise<BookstoreOrderEntity[]> {
+    const cleanVariants = Array.from(
+      new Set(phoneVariants.map((v) => v.trim()).filter(Boolean)),
+    )
+    if (cleanVariants.length === 0) return []
+
+    const digitsVariants = Array.from(
+      new Set(
+        cleanVariants
+          .map((v) => v.replace(/\D/g, ''))
+          .filter((v) => v.length >= 9),
+      ),
+    )
+
+    const qb = this.orderRepository
+      .createQueryBuilder('order')
+      .where('order.createdAt >= :since', { since })
+      .andWhere('order.status != :cancelledStatus', {
+        cancelledStatus: OrderStatusEnum.Cancelled,
+      })
+      .orderBy('order.createdAt', 'DESC')
+      .take(20)
+
+    if (digitsVariants.length > 0) {
+      qb.andWhere(
+        "(order.customerPhone IN (:...cleanVariants) OR REGEXP_REPLACE(order.customerPhone, '[^0-9]', '', 'g') IN (:...digitsVariants))",
+        { cleanVariants, digitsVariants },
+      )
+    } else {
+      qb.andWhere('order.customerPhone IN (:...cleanVariants)', {
+        cleanVariants,
+      })
+    }
+
+    return await qb.getMany()
+  }
+
   async count(): Promise<number> {
     return await this.orderRepository.count()
   }

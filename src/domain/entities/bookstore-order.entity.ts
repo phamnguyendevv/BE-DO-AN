@@ -57,6 +57,8 @@ export interface CreateOrderInput {
   payment?: string
   actor?: string
   actorRole?: string
+  idempotencyKey?: string
+  forceCreate?: boolean
 }
 
 export interface UpdateOrderInput {

@@ -34,6 +34,7 @@ export interface SpxTrackResult {
   isDelivered: boolean
   isReturned: boolean
   isCancelled: boolean
+  isFailed?: boolean
   isShipping: boolean
   checkpoints: SpxTrackingCheckpoint[]
   order?: {
@@ -158,6 +159,7 @@ export class SpxService {
         isDelivered: false,
         isReturned: false,
         isCancelled: false,
+        isFailed: false,
         isShipping: false,
         checkpoints: [],
         order: null,
@@ -234,13 +236,21 @@ export class SpxService {
       )
     }
 
-    // 3. Phân tích kết quả từ SPX nếu có dữ liệu
-    const trackingList: SpxRawCheckpoint[] = spxData?.tracking_list || []
-    if (trackingList.length > 0) {
+    // 3. Phân tích kết quả từ SPX nếu có dữ liệu (luôn sắp xếp mốc mới nhất lên đầu)
+    const rawTrackingList: SpxRawCheckpoint[] = spxData?.tracking_list || []
+    if (rawTrackingList.length > 0) {
+      const toEpochMs = (ts?: number): number => {
+        if (!ts || !Number.isFinite(ts)) return 0
+        return ts > 1e11 ? ts : ts * 1000
+      }
+
+      const trackingList = [...rawTrackingList].sort(
+        (a, b) => toEpochMs(b.timestamp) - toEpochMs(a.timestamp),
+      )
+
       const checkpoints: SpxTrackingCheckpoint[] = trackingList.map((cp) => {
-        const dateObj = cp.timestamp
-          ? new Date(cp.timestamp > 1e11 ? cp.timestamp : cp.timestamp * 1000)
-          : new Date()
+        const epochMs = toEpochMs(cp.timestamp)
+        const dateObj = epochMs > 0 ? new Date(epochMs) : new Date()
         return {
           time: dateObj.toISOString(),
           timeFormatted: dateObj.toLocaleString('vi-VN', {
@@ -256,7 +266,6 @@ export class SpxService {
         }
       })
 
-      // Checkpoint mới nhất thường ở vị trí đầu hoặc cuối
       const latest = checkpoints[0]
       const rawStatusStr = String(latest.status || '').toUpperCase()
       const mapped =
@@ -271,11 +280,19 @@ export class SpxService {
       const isReturned =
         rawStatusStr === '7' ||
         rawStatusStr === 'RETURNED' ||
+        rawStatusStr === 'RETURNING' ||
         statusText.toLowerCase().includes('hoàn')
       const isCancelled =
         rawStatusStr === '8' ||
         rawStatusStr === 'CANCELLED' ||
         statusText.toLowerCase().includes('hủy')
+      const isFailed =
+        !isDelivered &&
+        !isReturned &&
+        !isCancelled &&
+        (rawStatusStr === '6' ||
+          rawStatusStr === 'DELIVERY_FAILED' ||
+          statusText.toLowerCase().includes('thất bại'))
 
       return {
         success: true,
@@ -289,7 +306,8 @@ export class SpxService {
         isDelivered,
         isReturned,
         isCancelled,
-        isShipping: !isDelivered && !isReturned && !isCancelled,
+        isFailed,
+        isShipping: !isDelivered && !isReturned && !isCancelled && !isFailed,
         checkpoints,
         order: order ? this.mapOrderSummary(order) : null,
       }
@@ -316,6 +334,7 @@ export class SpxService {
       isDelivered: false,
       isReturned: false,
       isCancelled: false,
+      isFailed: false,
       isShipping: false,
       checkpoints: [],
       order: null,
@@ -377,6 +396,7 @@ export class SpxService {
     const isDelivered = order.status === OrderStatusEnum.Delivered
     const isReturned = order.status === OrderStatusEnum.Returned
     const isCancelled = order.status === OrderStatusEnum.Cancelled
+    const isFailed = order.status === OrderStatusEnum.Failed
 
     return {
       success: true,
@@ -389,6 +409,7 @@ export class SpxService {
       isDelivered,
       isReturned,
       isCancelled,
+      isFailed,
       isShipping: order.status === OrderStatusEnum.Shipping,
       checkpoints,
       order: this.mapOrderSummary(order),
@@ -440,6 +461,8 @@ export class SpxService {
       targetStatus = OrderStatusEnum.Returned
     } else if (trackInfo.isCancelled) {
       targetStatus = OrderStatusEnum.Cancelled
+    } else if (trackInfo.isFailed) {
+      targetStatus = OrderStatusEnum.Failed
     } else if (trackInfo.isShipping) {
       targetStatus = OrderStatusEnum.Shipping
     }
@@ -457,16 +480,24 @@ export class SpxService {
     order.status = targetStatus
     await orderRepo.save(order)
 
-    // Tạo lịch sử đơn hàng
+    // Tạo lịch sử đơn hàng đầy đủ các cột bắt buộc (orderCode, title, action)
     try {
       const history = historyRepo.create({
         orderId: order.id,
+        orderCode: order.orderCode,
         action: 'SPX_SYNC',
+        fromStatus: String(oldStatus),
+        toStatus: String(targetStatus),
+        title: `Đồng bộ trạng thái SPX: ${this.getOrderStatusLabel(targetStatus)}`,
         note: `Đồng bộ trạng thái từ SPX Express: ${oldStatus} → ${targetStatus} (Mã vận đơn: ${trackInfo.trackingCode || trackingCode})`,
+        actor: 'SPX Express Sync',
+        actorRole: 'System',
       })
       await historyRepo.save(history)
-    } catch {
-      // bỏ qua lỗi history
+    } catch (historyErr: any) {
+      this.logger.warn(
+        `Không thể lưu lịch sử SPX_SYNC cho đơn ${order.orderCode}: ${historyErr?.message || historyErr}`,
+      )
     }
 
     return {
