@@ -74,4 +74,14 @@ export class CreateBookDto {
   @Transform(({ value }) => Number(value))
   @Min(0)
   minStock?: number
+
+  @ApiProperty({
+    example: 1,
+    required: false,
+    description: 'ID kho nhận tồn ban đầu (mặc định kho chính)',
+  })
+  @IsOptional()
+  @IsNumber()
+  @Transform(({ value }) => Number(value))
+  warehouseId?: number
 }

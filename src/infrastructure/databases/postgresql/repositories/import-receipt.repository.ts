@@ -11,6 +11,7 @@ import {
 } from '@domain/repositories/import-receipt.repository.interface'
 
 import { ImportReceipt } from '../entities/import-receipt.entity'
+import { toInclusiveEndDate } from './date-filter.util'
 
 @Injectable()
 export class ImportReceiptRepository
@@ -25,6 +26,7 @@ export class ImportReceiptRepository
     search,
     size,
     page,
+    warehouseId,
     supplierId,
     supplierName,
     startDate,
@@ -41,12 +43,17 @@ export class ImportReceiptRepository
       .take(limit)
       .skip((currentPage - 1) * limit)
       .orderBy('r.importDate', 'DESC')
+      .addOrderBy('r.id', 'DESC')
 
     if (search) {
       query.andWhere(
-        '(r.receiptCode ILIKE :search OR r.supplierName ILIKE :search OR r.note ILIKE :search)',
+        '(r.receiptCode ILIKE :search OR r.supplierName ILIKE :search OR r.warehouseName ILIKE :search OR r.note ILIKE :search)',
         { search: `%${search}%` },
       )
+    }
+
+    if (warehouseId) {
+      query.andWhere('r.warehouseId = :warehouseId', { warehouseId })
     }
 
     if (supplierId) {
@@ -66,7 +73,9 @@ export class ImportReceiptRepository
     }
 
     if (endDate) {
-      query.andWhere('r.importDate <= :endDate', { endDate: new Date(endDate) })
+      query.andWhere('r.importDate <= :endDate', {
+        endDate: toInclusiveEndDate(endDate),
+      })
     }
 
     const [data, total] = await query.getManyAndCount()

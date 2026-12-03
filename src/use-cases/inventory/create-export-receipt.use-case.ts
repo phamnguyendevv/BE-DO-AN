@@ -7,7 +7,6 @@ import {
   ExportReceiptEntity,
   ExportReceiptItem,
 } from '@domain/entities/export-receipt.entity'
-import { BookStatusEnum } from '@domain/entities/order-enums.entity'
 import { StockMovementTypeEnum } from '@domain/entities/stock-movement.entity'
 import { EXCEPTIONS, IException } from '@domain/exceptions/exceptions.interface'
 import {
@@ -29,10 +28,19 @@ import {
 
 import { ActivityLog } from '@infrastructure/databases/postgresql/entities/activity-log.entity'
 import { Book } from '@infrastructure/databases/postgresql/entities/book.entity'
+import { BookstoreOrder } from '@infrastructure/databases/postgresql/entities/bookstore-order.entity'
 import { ExportReceipt } from '@infrastructure/databases/postgresql/entities/export-receipt.entity'
 import { StockMovement } from '@infrastructure/databases/postgresql/entities/stock-movement.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
 
 import { hashRequest } from './idempotency.util'
+import {
+  generateNextCode,
+  lockOrInitWarehouseStock,
+  parseBookId,
+  resolveWarehouse,
+  syncBookTotalStock,
+} from './stock.helper'
 
 @Injectable()
 export class CreateExportReceiptUseCase {
@@ -65,6 +73,10 @@ export class CreateExportReceiptUseCase {
       })
     }
 
+    const aggregated = new Map<
+      number,
+      { quantity: number; price?: number }
+    >()
     for (const line of dto.lines) {
       if (!line.quantity || line.quantity <= 0) {
         throw this.exceptionsService.badRequestException({
@@ -72,6 +84,12 @@ export class CreateExportReceiptUseCase {
           message: 'Số lượng xuất phải lớn hơn 0',
         })
       }
+      const bookIdNum = parseBookId(line.bookId, this.exceptionsService)
+      const current = aggregated.get(bookIdNum)
+      aggregated.set(bookIdNum, {
+        quantity: (current?.quantity ?? 0) + Number(line.quantity),
+        price: line.price ?? current?.price,
+      })
     }
 
     const queryRunner = this.dataSource.createQueryRunner()
@@ -83,8 +101,10 @@ export class CreateExportReceiptUseCase {
         `export:${dto.createdById}:${dto.idempotencyKey}`,
       ])
       const requestHash = hashRequest({
+        warehouseId: dto.warehouseId ?? null,
         orderId: dto.orderId ?? null,
         reason: dto.reason,
+        exportDate: dto.exportDate ?? null,
         note: dto.note ?? null,
         lines: dto.lines,
       })
@@ -105,25 +125,43 @@ export class CreateExportReceiptUseCase {
         return existingReceipt
       }
 
+      if (dto.orderId !== undefined && dto.orderId !== null) {
+        const linkedOrder = await queryRunner.manager.findOne(BookstoreOrder, {
+          where: { id: dto.orderId },
+        })
+        if (!linkedOrder) {
+          throw this.exceptionsService.notFoundException({
+            type: 'OrderNotFoundException',
+            message: `Không tìm thấy đơn hàng liên kết với ID: ${dto.orderId}`,
+          })
+        }
+        throw this.exceptionsService.badRequestException({
+          type: 'DuplicateOrderStockDeductionException',
+          message: `Đơn hàng ${linkedOrder.orderCode} đã được trừ tồn kho tự động khi tạo đơn. Không thể tạo phiếu xuất kho trừ tồn thêm lần nữa.`,
+        })
+      }
+
+      const warehouse = await resolveWarehouse(
+        queryRunner.manager,
+        this.exceptionsService,
+        dto.warehouseId,
+      )
+
+      const receiptCode = await generateNextCode(
+        queryRunner.manager,
+        ExportReceipt,
+        'EXP',
+        2000,
+      )
+
+      const actorName = dto.createdBy || 'Admin'
       const items: ExportReceiptItem[] = []
       let totalItems = 0
 
-      // Count existing receipts for code generation
-      const count = await queryRunner.manager.count(ExportReceipt)
-      const receiptCode = `EXP-${2000 + count + 1}`
+      const sortedBookIds = Array.from(aggregated.keys()).sort((a, b) => a - b)
 
-      for (const line of dto.lines) {
-        const bookIdNum =
-          typeof line.bookId === 'number'
-            ? line.bookId
-            : parseInt(String(line.bookId), 10)
-        if (isNaN(bookIdNum)) {
-          throw this.exceptionsService.badRequestException({
-            type: 'InventoryValidationException',
-            message: `Mã sách không hợp lệ: ${line.bookId}`,
-          })
-        }
-
+      for (const bookIdNum of sortedBookIds) {
+        const line = aggregated.get(bookIdNum)!
         const book = await queryRunner.manager.findOne(Book, {
           where: { id: bookIdNum },
           lock: { mode: 'pessimistic_write' },
@@ -136,31 +174,31 @@ export class CreateExportReceiptUseCase {
           })
         }
 
+        const ws = await lockOrInitWarehouseStock(
+          queryRunner.manager,
+          warehouse,
+          book,
+        )
+
         const qty = line.quantity
-        const beforeStock = Number(book.stock)
+        const beforeStock = Number(ws.stock)
 
         if (beforeStock < qty) {
           throw this.exceptionsService.badRequestException({
             type: 'StockShortageException',
-            message: `Không đủ tồn kho: Sách "${book.title}" chỉ còn ${beforeStock} cuốn (yêu cầu xuất ${qty})`,
+            message: `Không đủ tồn kho tại "${warehouse.name}": Sách "${book.title}" chỉ còn ${beforeStock} cuốn (yêu cầu xuất ${qty})`,
           })
         }
 
         const afterStock = beforeStock - qty
-        const newStatus =
-          afterStock === 0
-            ? BookStatusEnum.OutOfStock
-            : afterStock <= book.minStock
-              ? BookStatusEnum.LowStock
-              : BookStatusEnum.InStock
+        ws.stock = afterStock
+        await queryRunner.manager.save(WarehouseStock, ws)
 
-        // 1. Update book stock
-        book.stock = afterStock
-        book.status = newStatus
-        await queryRunner.manager.save(Book, book)
+        await syncBookTotalStock(queryRunner.manager, book)
 
-        // 2. Record stock movement
         const movement = queryRunner.manager.create(StockMovement, {
+          warehouseId: warehouse.id,
+          warehouseName: warehouse.name,
           bookId: book.id,
           bookTitle: book.title,
           type: StockMovementTypeEnum.Export,
@@ -168,8 +206,9 @@ export class CreateExportReceiptUseCase {
           beforeStock,
           afterStock,
           referenceCode: receiptCode,
-          note: `Lý do: ${dto.reason}${dto.orderId ? ` (Đơn: ${dto.orderId})` : ''}`,
-          createdBy: dto.createdBy || 'Admin',
+          note: `Xuất từ [${warehouse.name}] — Lý do: ${dto.reason}`,
+          createdBy: actorName,
+          createdById: dto.createdById,
         })
         await queryRunner.manager.save(StockMovement, movement)
 
@@ -184,13 +223,14 @@ export class CreateExportReceiptUseCase {
 
       const receipt = queryRunner.manager.create(ExportReceipt, {
         receiptCode,
-        orderId: dto.orderId,
+        warehouseId: warehouse.id,
+        warehouseName: warehouse.name,
         reason: dto.reason,
-        exportDate: new Date(),
+        exportDate: dto.exportDate ? new Date(dto.exportDate) : new Date(),
         totalItems,
         note: dto.note || '',
         items,
-        createdBy: dto.createdBy || 'Admin',
+        createdBy: actorName,
         createdById: dto.createdById,
         idempotencyKey: dto.idempotencyKey,
         requestHash,
@@ -203,12 +243,18 @@ export class CreateExportReceiptUseCase {
       await queryRunner.manager.save(
         ActivityLog,
         queryRunner.manager.create(ActivityLog, {
-          actorName: dto.createdBy || 'Admin',
+          actorId: dto.createdById,
+          actorName,
           action: 'CREATE',
           resourceType: 'ExportReceipt',
           resourceId: String(savedReceipt.id),
-          description: `Tạo phiếu xuất ${savedReceipt.receiptCode}`,
-          metadata: { totalItems, reason: dto.reason },
+          description: `Tạo phiếu xuất ${savedReceipt.receiptCode} tại ${warehouse.name}`,
+          metadata: {
+            warehouseId: warehouse.id,
+            warehouseName: warehouse.name,
+            totalItems,
+            reason: dto.reason,
+          },
         }),
       )
       await queryRunner.commitTransaction()

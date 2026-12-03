@@ -13,8 +13,10 @@ import { ExportReceiptItem } from '@domain/entities/export-receipt.entity'
 
 import { BookstoreOrder } from './bookstore-order.entity'
 import { User } from './user.entity'
+import { Warehouse } from './warehouse.entity'
 
 @Entity('export_receipts')
+@Index('IDX_export_receipts_warehouse_id', ['warehouseId'])
 @Index('IDX_export_receipts_order_id', ['orderId'])
 @Index('IDX_export_receipts_created_by_id', ['createdById'])
 @Index('UQ_export_receipts_idempotency', ['createdById', 'idempotencyKey'], {
@@ -30,6 +32,21 @@ export class ExportReceipt {
 
   @Column({ type: 'varchar', length: 50, name: 'receipt_code', unique: true })
   public receiptCode!: string
+
+  @Column({ type: 'bigint', name: 'warehouse_id', nullable: true })
+  public warehouseId?: number
+
+  @ManyToOne(() => Warehouse, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'warehouse_id' })
+  public warehouse?: Warehouse
+
+  @Column({
+    type: 'varchar',
+    length: 255,
+    name: 'warehouse_name',
+    nullable: true,
+  })
+  public warehouseName?: string
 
   /**
    * ID đơn hàng liên kết (FK tới bookstore_orders.id).

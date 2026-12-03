@@ -1,11 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common'
 
+import { resolveBookStatus } from '@use-cases/inventory/stock.helper'
+
 import {
-  BookEntity,
   IBookIdInput,
   IUpdateBookInput,
 } from '@domain/entities/book.entity'
-import { BookStatusEnum } from '@domain/entities/order-enums.entity'
 import { EXCEPTIONS, IException } from '@domain/exceptions/exceptions.interface'
 import {
   BOOK_REPOSITORY,
@@ -39,12 +39,13 @@ export class UpdateBookUseCase {
       })
     }
 
+    // Do not allow bypassing StockMovement by mutating stock directly via Book update.
+    // Total stock is always synchronized from per-warehouse stock operations.
+    const { stock: _ignoredStock, ...rest } = book
+    const minStock = rest.minStock ?? existing.minStock
     const normalized = {
-      ...book,
-      status: this.resolveStatus(
-        book.stock ?? existing.stock,
-        book.minStock ?? existing.minStock,
-      ),
+      ...rest,
+      status: resolveBookStatus(existing.stock, minStock),
     }
 
     const updated = await this.bookRepository.updateBook(params, normalized)
@@ -53,11 +54,5 @@ export class UpdateBookUseCase {
     }
 
     return updated
-  }
-
-  private resolveStatus(stock: number, minStock: number): BookStatusEnum {
-    if (stock === 0) return BookStatusEnum.OutOfStock
-    if (stock <= minStock) return BookStatusEnum.LowStock
-    return BookStatusEnum.InStock
   }
 }

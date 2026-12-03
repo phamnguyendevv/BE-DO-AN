@@ -8,6 +8,8 @@ export interface ExportReceiptItem {
 export class ExportReceiptEntity {
   public readonly id!: number
   public receiptCode!: string
+  public warehouseId?: number
+  public warehouseName?: string
   /** ID đơn hàng liên kết (bigint, FK tới bookstore_orders.id) */
   public orderId?: number
   public reason!: string
@@ -16,6 +18,7 @@ export class ExportReceiptEntity {
   public note?: string
   public items!: ExportReceiptItem[]
   public createdBy?: string
+  public createdById?: number
   public idempotencyKey?: string
   public requestHash?: string
   public readonly createdAt!: Date
@@ -31,6 +34,7 @@ export interface ExportReceiptLineInput {
 export interface CreateExportReceiptInput {
   idempotencyKey: string
   createdById: number
+  warehouseId?: number
   /** ID đơn hàng liên kết (bigint). Trước đây là string, giờ là number. */
   orderId?: number
   reason: string

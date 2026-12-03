@@ -12,21 +12,24 @@ import {
 
 export class StockAuditItemDto {
   @ApiProperty({ example: 1 })
+  @Type(() => Number)
   @IsNumber()
   @IsNotEmpty()
   bookId!: number
 
-  @ApiProperty({ example: 'Đắc Nhân Tâm' })
+  @ApiPropertyOptional({ example: 'Đắc Nhân Tâm' })
   @IsString()
-  @IsNotEmpty()
-  title!: string
+  @IsOptional()
+  title?: string
 
-  @ApiProperty({ example: 50 })
+  @ApiPropertyOptional({ example: 50 })
+  @Type(() => Number)
   @IsNumber()
-  @IsNotEmpty()
-  systemStock!: number
+  @IsOptional()
+  systemStock?: number
 
   @ApiProperty({ example: 48 })
+  @Type(() => Number)
   @IsNumber()
   @IsNotEmpty()
   actualStock!: number
@@ -38,6 +41,12 @@ export class StockAuditItemDto {
 }
 
 export class CreateStockAuditControllerDto {
+  @ApiPropertyOptional({ example: 1, description: 'ID kho kiểm kê' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  warehouseId?: number
+
   @ApiPropertyOptional({ example: 'Kiểm kê kho sách định kỳ tháng 8/2026' })
   @IsString()
   @IsOptional()
@@ -61,6 +70,11 @@ export class CreateStockAuditControllerDto {
 }
 
 export class GetListAuditsDto {
+  @ApiPropertyOptional({ example: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  warehouseId?: number
+
   @ApiPropertyOptional({ example: 1 })
   @IsOptional()
   @Type(() => Number)

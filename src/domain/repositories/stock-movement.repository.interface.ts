@@ -7,6 +7,7 @@ import {
 export interface ISearchStockMovementParams {
   size?: number
   page?: number
+  warehouseId?: number
   bookId?: number
   type?: StockMovementType
   search?: string
@@ -24,10 +25,17 @@ export interface IStockMovementRepositoryInterface {
   createMovement(
     movement: Partial<StockMovementEntity>,
   ): Promise<StockMovementEntity>
-  getMovementStats(params: { startDate?: Date; endDate?: Date }): Promise<{
+  getMovementStats(params: {
+    warehouseId?: number
+    startDate?: Date
+    endDate?: Date
+  }): Promise<{
     totalImportQty: number
     totalExportQty: number
     totalSaleQty: number
     totalRestockQty: number
+    totalAdjustQty: number
+    totalTransferInQty: number
+    totalTransferOutQty: number
   }>
 }

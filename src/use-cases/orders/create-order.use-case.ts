@@ -2,6 +2,12 @@ import { ConflictException, Inject, Injectable, Optional } from '@nestjs/common'
 
 import { DataSource } from 'typeorm'
 
+import {
+  generateNextCode,
+  lockOrInitWarehouseStock,
+  resolveWarehouse,
+  syncBookTotalStock,
+} from '@use-cases/inventory/stock.helper'
 import { CheckDuplicateOrderUseCase } from '@use-cases/orders/check-duplicate-order.use-case'
 
 import {
@@ -9,7 +15,6 @@ import {
   CreateOrderInput,
 } from '@domain/entities/bookstore-order.entity'
 import {
-  BookStatusEnum,
   OrderStatusEnum,
   PaymentStatusEnum,
 } from '@domain/entities/order-enums.entity'
@@ -35,6 +40,7 @@ import { BookstoreOrder } from '@infrastructure/databases/postgresql/entities/bo
 import { Customer } from '@infrastructure/databases/postgresql/entities/customer.entity'
 import { OrderHistory } from '@infrastructure/databases/postgresql/entities/order-history.entity'
 import { StockMovement } from '@infrastructure/databases/postgresql/entities/stock-movement.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
 
 export { CreateOrderInput }
 
@@ -67,6 +73,15 @@ export class CreateBookstoreOrderUseCase {
         type: 'OrderValidationException',
         message: 'Đơn hàng phải có ít nhất 1 sản phẩm',
       })
+    }
+
+    for (const item of dto.items) {
+      if (!item.quantity || item.quantity <= 0) {
+        throw this.exceptionsService.badRequestException({
+          type: 'OrderValidationException',
+          message: 'Số lượng sản phẩm trong đơn phải lớn hơn 0',
+        })
+      }
     }
 
     const idempotencyKey = dto.idempotencyKey?.trim()
@@ -130,82 +145,120 @@ export class CreateBookstoreOrderUseCase {
     await queryRunner.startTransaction()
 
     try {
-      // 1. Check stock with pessimistic lock and prepare update for catalog books
+      const warehouse = await resolveWarehouse(
+        queryRunner.manager,
+        this.exceptionsService,
+        dto.warehouseId,
+      )
+
+      // 1. Aggregate quantities by bookId so duplicate items cannot bypass stock check
+      const aggregatedByBookId = new Map<number, number>()
       for (const item of dto.items) {
         const bookIdNum =
           typeof item.bookId === 'number'
             ? item.bookId
             : parseInt(String(item.bookId), 10)
-
-        // Chỉ kiểm tra tồn kho nếu sách có ID hợp lệ trong kho
-        if (!isNaN(bookIdNum) && bookIdNum > 0) {
-          const book = await queryRunner.manager.findOne(Book, {
-            where: { id: bookIdNum },
-            lock: { mode: 'pessimistic_write' },
+        if (isNaN(bookIdNum) || bookIdNum <= 0) {
+          throw this.exceptionsService.badRequestException({
+            type: 'OrderValidationException',
+            message: `Mã sách không hợp lệ: ${item.bookId}`,
           })
-
-          if (book && Number(book.stock) < item.quantity) {
-            throw this.exceptionsService.badRequestException({
-              type: 'OrderStockShortageException',
-              message: `Sách "${book.title}" chỉ còn ${book.stock} cuốn trong kho, không đủ số lượng ${item.quantity}`,
-            })
-          }
         }
+        aggregatedByBookId.set(
+          bookIdNum,
+          (aggregatedByBookId.get(bookIdNum) ?? 0) + Number(item.quantity),
+        )
       }
 
-      // 2. Generate or use provided order code
+      // 2. Lock books & warehouse stocks in sorted bookId order and validate stock
+      const lockedEntries: Array<{
+        book: Book
+        ws: WarehouseStock
+        totalQty: number
+      }> = []
+      const sortedBookIds = Array.from(aggregatedByBookId.keys()).sort(
+        (a, b) => a - b,
+      )
+      for (const bookIdNum of sortedBookIds) {
+        const totalQty = aggregatedByBookId.get(bookIdNum)!
+        const book = await queryRunner.manager.findOne(Book, {
+          where: { id: bookIdNum },
+          lock: { mode: 'pessimistic_write' },
+        })
+        if (!book) {
+          throw this.exceptionsService.notFoundException({
+            type: 'BookNotFoundException',
+            message: `Không tìm thấy sách với ID: ${bookIdNum}`,
+          })
+        }
+
+        const ws = await lockOrInitWarehouseStock(
+          queryRunner.manager,
+          warehouse,
+          book,
+        )
+        const available = Number(ws.stock)
+        if (available < totalQty) {
+          throw this.exceptionsService.badRequestException({
+            type: 'OrderStockShortageException',
+            message:
+              available <= 0
+                ? `Sách "${book.title}" đã hết hàng tại "${warehouse.name}". Vui lòng chọn kho khác!`
+                : `Sách "${book.title}" tại "${warehouse.name}" chỉ còn ${available} cuốn, không đủ số lượng ${totalQty}`,
+          })
+        }
+        lockedEntries.push({ book, ws, totalQty })
+      }
+
+      // 3. Generate or use provided order code
       let orderCode = dto.orderCode?.trim()
       if (orderCode) {
         const existing = await queryRunner.manager.findOne(BookstoreOrder, {
           where: { orderCode },
         })
         if (existing) {
-          const orderCount = await queryRunner.manager.count(BookstoreOrder)
-          orderCode = `${orderCode}-${orderCount + 1}`
+          orderCode = await generateNextCode(
+            queryRunner.manager,
+            BookstoreOrder,
+            orderCode,
+            0,
+          )
         }
       } else {
-        const orderCount = await queryRunner.manager.count(BookstoreOrder)
-        orderCode = `ORD-${2025000 + orderCount + 1}`
+        orderCode = await generateNextCode(
+          queryRunner.manager,
+          BookstoreOrder,
+          'ORD',
+          2025000,
+        )
       }
 
-      // 3. Decrement stock & record movements
-      for (const item of dto.items) {
-        const bookIdNum =
-          typeof item.bookId === 'number'
-            ? item.bookId
-            : parseInt(String(item.bookId), 10)
-        const book = await queryRunner.manager.findOne(Book, {
-          where: { id: bookIdNum },
+      // 4. Decrement warehouse stock, sync total book stock & record movements
+      const actorName = dto.actor || 'System/Order'
+      for (const { book, ws, totalQty } of lockedEntries) {
+        const beforeStock = Number(ws.stock)
+        const afterStock = beforeStock - totalQty
+
+        ws.stock = afterStock
+        await queryRunner.manager.save(WarehouseStock, ws)
+
+        await syncBookTotalStock(queryRunner.manager, book)
+
+        const movement = queryRunner.manager.create(StockMovement, {
+          warehouseId: warehouse.id,
+          warehouseName: warehouse.name,
+          bookId: book.id,
+          bookTitle: book.title,
+          type: StockMovementTypeEnum.Sale,
+          quantity: -totalQty,
+          beforeStock,
+          afterStock,
+          referenceCode: orderCode,
+          note: `Bán theo đơn: ${orderCode} tại [${warehouse.name}] (Khách: ${dto.customerName})`,
+          createdBy: actorName,
+          createdById: dto.actorId,
         })
-
-        if (book) {
-          const beforeStock = Number(book.stock)
-          const afterStock = Math.max(0, beforeStock - item.quantity)
-          const newStatus =
-            afterStock === 0
-              ? BookStatusEnum.OutOfStock
-              : afterStock <= book.minStock
-                ? BookStatusEnum.LowStock
-                : BookStatusEnum.InStock
-
-          book.stock = afterStock
-          book.status = newStatus
-          await queryRunner.manager.save(Book, book)
-
-          // Record stock movement
-          const movement = queryRunner.manager.create(StockMovement, {
-            bookId: book.id,
-            bookTitle: book.title,
-            type: StockMovementTypeEnum.Sale,
-            quantity: -item.quantity,
-            beforeStock,
-            afterStock,
-            referenceCode: orderCode,
-            note: `Bán theo đơn: ${orderCode} (Khách: ${dto.customerName})`,
-            createdBy: dto.actor || 'System/Order',
-          })
-          await queryRunner.manager.save(StockMovement, movement)
-        }
+        await queryRunner.manager.save(StockMovement, movement)
       }
 
       const customer = dto.customerId
@@ -226,7 +279,7 @@ export class CreateBookstoreOrderUseCase {
           }),
         ))
 
-      // 4. Financial totals
+      // 5. Financial totals
       const subtotal = dto.items.reduce(
         (s, it) => s + it.price * it.quantity,
         0,
@@ -235,8 +288,7 @@ export class CreateBookstoreOrderUseCase {
       const shippingFee = dto.shippingFee || 0
       const total = Math.max(0, subtotal - discount + shippingFee)
 
-      // 5. Determine status and payment:
-      // When ordered at counter / POS, status defaults to 'DELIVERED' and payment to 'PAID'
+      // 6. Determine status and payment
       const isPos =
         dto.shippingMethod?.includes('POS') ||
         dto.shippingMethod?.includes('quầy') ||
@@ -255,7 +307,7 @@ export class CreateBookstoreOrderUseCase {
           ? new Date(Date.now() + 5 * 60 * 1000)
           : null
 
-      // 6. Save order
+      // 7. Save order
       const order = queryRunner.manager.create(BookstoreOrder, {
         orderCode,
         customerName: dto.customerName,
@@ -273,6 +325,8 @@ export class CreateBookstoreOrderUseCase {
         payment,
         shippingMethod: dto.shippingMethod || 'Giao Hàng Nhanh (GHN)',
         trackingCode: dto.trackingCode,
+        warehouseId: warehouse.id,
+        warehouseName: warehouse.name,
         status,
         note: dto.note,
         expiresAt,
@@ -280,7 +334,7 @@ export class CreateBookstoreOrderUseCase {
 
       const savedOrder = await queryRunner.manager.save(BookstoreOrder, order)
 
-      // 7. Save Order History
+      // 8. Save Order History
       const history = queryRunner.manager.create(OrderHistory, {
         orderId: savedOrder.id,
         orderCode: savedOrder.orderCode,
@@ -290,10 +344,12 @@ export class CreateBookstoreOrderUseCase {
         title: isPos ? 'Tạo đơn hàng tại quầy (POS)' : 'Tạo đơn hàng mới',
         note:
           dto.note ||
-          `Đơn hàng mới tạo gồm ${dto.items.length} sản phẩm, tổng tiền: ${Number(savedOrder.total).toLocaleString('vi-VN')}đ`,
+          `Đơn hàng mới tạo tại ${warehouse.name} gồm ${dto.items.length} sản phẩm, tổng tiền: ${Number(savedOrder.total).toLocaleString('vi-VN')}đ`,
         actor: dto.actor || (isPos ? 'Bán tại quầy (POS)' : 'Staff/Admin'),
         actorRole: dto.actorRole,
         metadata: {
+          warehouseId: warehouse.id,
+          warehouseName: warehouse.name,
           itemsCount: dto.items.length,
           subtotal: Number(savedOrder.subtotal),
           discount: Number(savedOrder.discount),
@@ -317,14 +373,17 @@ export class CreateBookstoreOrderUseCase {
       await queryRunner.manager.save(
         ActivityLog,
         queryRunner.manager.create(ActivityLog, {
+          actorId: dto.actorId,
           actorName:
             dto.actor || (isPos ? 'Bán tại quầy (POS)' : 'Staff/Admin'),
           actorRole: dto.actorRole,
           action: 'CREATE',
           resourceType: 'BookstoreOrder',
           resourceId: String(savedOrder.id),
-          description: `Tạo đơn hàng ${savedOrder.orderCode}`,
+          description: `Tạo đơn hàng ${savedOrder.orderCode} (${warehouse.name})`,
           metadata: {
+            warehouseId: warehouse.id,
+            warehouseName: warehouse.name,
             total: Number(savedOrder.total),
             customerId: savedCustomer.id,
           },

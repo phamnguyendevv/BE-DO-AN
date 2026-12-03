@@ -15,6 +15,7 @@ import {
 } from '@domain/entities/order-enums.entity'
 
 import { Customer } from './customer.entity'
+import { Warehouse } from './warehouse.entity'
 
 export interface BookstoreOrderItem {
   bookId: number | string
@@ -104,6 +105,21 @@ export class BookstoreOrder {
     nullable: true,
   })
   public trackingCode?: string
+
+  @Column({ type: 'bigint', name: 'warehouse_id', nullable: true })
+  public warehouseId?: number
+
+  @ManyToOne(() => Warehouse, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'warehouse_id' })
+  public warehouse?: Warehouse
+
+  @Column({
+    type: 'varchar',
+    length: 255,
+    name: 'warehouse_name',
+    nullable: true,
+  })
+  public warehouseName?: string
 
   @Column({ type: 'varchar', length: 50, default: OrderStatusEnum.Pending })
   public status!: OrderStatusEnum | string

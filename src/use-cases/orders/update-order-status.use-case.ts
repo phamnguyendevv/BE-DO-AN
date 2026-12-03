@@ -4,7 +4,6 @@ import { DataSource } from 'typeorm'
 
 import { BookstoreOrderEntity } from '@domain/entities/bookstore-order.entity'
 import {
-  BookStatusEnum,
   OrderStatusEnum,
   PaymentStatusEnum,
   isValidOrderStatusTransition,
@@ -25,10 +24,17 @@ import {
   REDIS_SERVICE,
 } from '@domain/services/redis.interface'
 
+import {
+  lockOrInitWarehouseStock,
+  resolveWarehouse,
+  syncBookTotalStock,
+} from '@use-cases/inventory/stock.helper'
+
 import { Book } from '@infrastructure/databases/postgresql/entities/book.entity'
 import { BookstoreOrder } from '@infrastructure/databases/postgresql/entities/bookstore-order.entity'
 import { OrderHistory } from '@infrastructure/databases/postgresql/entities/order-history.entity'
 import { StockMovement } from '@infrastructure/databases/postgresql/entities/stock-movement.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
 
 const RESTOCK_STATUSES: string[] = [
   OrderStatusEnum.Cancelled,
@@ -54,6 +60,7 @@ export class UpdateBookstoreOrderStatusUseCase {
     nextStatus: OrderStatusEnum | string,
     options?: {
       actor?: string
+      actorId?: number
       actorRole?: string
       note?: string
       expectedStatus?: OrderStatusEnum | string
@@ -95,6 +102,12 @@ export class UpdateBookstoreOrderStatusUseCase {
           message: `Không thể chuyển trạng thái đơn hàng từ ${previousStatus} sang ${targetStatus}`,
         })
       }
+
+      if (previousStatus === targetStatus) {
+        await queryRunner.commitTransaction()
+        return order
+      }
+
       const shouldRestock =
         RESTOCK_STATUSES.includes(targetStatus) &&
         !RESTOCK_STATUSES.includes(previousStatus)
@@ -115,47 +128,70 @@ export class UpdateBookstoreOrderStatusUseCase {
         nextPayment = PaymentStatusEnum.Refunded
       }
 
-      // 1. Restock books if cancelled or returned
+      // 1. Restock books into the originating warehouse if cancelled or returned
       if (shouldRestock && order.items && Array.isArray(order.items)) {
+        const warehouse = await resolveWarehouse(
+          queryRunner.manager,
+          this.exceptionsService,
+          order.warehouseId,
+          { allowInactive: true },
+        )
+
+        const aggregated = new Map<number, number>()
         for (const item of order.items) {
           const bookIdNum =
             typeof item.bookId === 'number'
               ? item.bookId
               : parseInt(String(item.bookId), 10)
-          if (!isNaN(bookIdNum)) {
-            const book = await queryRunner.manager.findOne(Book, {
-              where: { id: bookIdNum },
-              lock: { mode: 'pessimistic_write' },
-            })
-            if (book) {
-              const beforeStock = Number(book.stock)
-              const afterStock = beforeStock + item.quantity
-              const newStatus =
-                afterStock === 0
-                  ? BookStatusEnum.OutOfStock
-                  : afterStock <= book.minStock
-                    ? BookStatusEnum.LowStock
-                    : BookStatusEnum.InStock
-
-              book.stock = afterStock
-              book.status = newStatus
-              await queryRunner.manager.save(Book, book)
-
-              // Record stock movement
-              const movement = queryRunner.manager.create(StockMovement, {
-                bookId: book.id,
-                bookTitle: book.title,
-                type: StockMovementTypeEnum.Restock,
-                quantity: item.quantity,
-                beforeStock,
-                afterStock,
-                referenceCode: order.orderCode,
-                note: `Hoàn kho do ${targetStatus === OrderStatusEnum.Cancelled ? 'hủy đơn' : 'trả hàng'}: ${order.orderCode}`,
-                createdBy: options?.actor || 'System/Order',
-              })
-              await queryRunner.manager.save(StockMovement, movement)
-            }
+          if (!isNaN(bookIdNum) && bookIdNum > 0) {
+            aggregated.set(
+              bookIdNum,
+              (aggregated.get(bookIdNum) ?? 0) + Number(item.quantity || 0),
+            )
           }
+        }
+
+        const sortedBookIds = Array.from(aggregated.keys()).sort(
+          (a, b) => a - b,
+        )
+        for (const bookIdNum of sortedBookIds) {
+          const qty = aggregated.get(bookIdNum)!
+          if (qty <= 0) continue
+
+          const book = await queryRunner.manager.findOne(Book, {
+            where: { id: bookIdNum },
+            lock: { mode: 'pessimistic_write' },
+          })
+          if (!book) continue
+
+          const ws = await lockOrInitWarehouseStock(
+            queryRunner.manager,
+            warehouse,
+            book,
+          )
+          const beforeStock = Number(ws.stock)
+          const afterStock = beforeStock + qty
+
+          ws.stock = afterStock
+          await queryRunner.manager.save(WarehouseStock, ws)
+
+          await syncBookTotalStock(queryRunner.manager, book)
+
+          const movement = queryRunner.manager.create(StockMovement, {
+            warehouseId: warehouse.id,
+            warehouseName: warehouse.name,
+            bookId: book.id,
+            bookTitle: book.title,
+            type: StockMovementTypeEnum.Restock,
+            quantity: qty,
+            beforeStock,
+            afterStock,
+            referenceCode: order.orderCode,
+            note: `Hoàn về [${warehouse.name}] do ${targetStatus === OrderStatusEnum.Cancelled ? 'hủy đơn' : 'trả hàng'}: ${order.orderCode}`,
+            createdBy: options?.actor || 'System/Order',
+            createdById: options?.actorId,
+          })
+          await queryRunner.manager.save(StockMovement, movement)
         }
       }
 
@@ -185,7 +221,7 @@ export class UpdateBookstoreOrderStatusUseCase {
         note:
           options?.note ||
           (shouldRestock
-            ? `Trạng thái chuyển sang ${targetStatus}. Đã tự động hoàn trả ${order.items?.length || 0} mục sách về tồn kho.`
+            ? `Trạng thái chuyển sang ${targetStatus}. Đã tự động hoàn trả ${order.items?.length || 0} mục sách về ${order.warehouseName || 'kho'}.`
             : `Cập nhật trạng thái đơn hàng thành công sang ${targetStatus}.`),
         actor: options?.actor || 'Staff/Admin',
         actorRole: options?.actorRole,

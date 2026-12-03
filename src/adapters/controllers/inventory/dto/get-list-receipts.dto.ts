@@ -24,6 +24,14 @@ export class GetListReceiptsDto {
   page?: number
 
   @ApiPropertyOptional({
+    description: 'ID kho hàng',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  warehouseId?: number
+
+  @ApiPropertyOptional({
     description: 'ID nhà cung cấp (chỉ áp dụng cho phiếu nhập)',
   })
   @IsOptional()

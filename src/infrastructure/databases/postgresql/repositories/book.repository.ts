@@ -1,16 +1,19 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 
-import { Repository } from 'typeorm'
+import { In, Repository } from 'typeorm'
 
 import { BookEntity } from '@domain/entities/book.entity'
 import { IPaginationParams } from '@domain/entities/search.entity'
+import { WarehouseStockSummaryItem } from '@domain/entities/warehouse.entity'
 import {
   IBookRepositoryInterface,
   ISearchBooksParams,
 } from '@domain/repositories/book.repository.interface'
 
 import { Book } from '../entities/book.entity'
+import { WarehouseStock } from '../entities/warehouse-stock.entity'
+import { Warehouse } from '../entities/warehouse.entity'
 
 const DEFAULT_SELECT_FIELDS: (keyof Book)[] = [
   'id',
@@ -116,9 +119,10 @@ export class BookRepository implements IBookRepositoryInterface {
     }
 
     const [data, total] = await query.getManyAndCount()
+    const enriched = await this.attachWarehouseStocks(data)
 
     return {
-      data,
+      data: enriched,
       pagination: {
         total,
         page: currentPage,
@@ -151,6 +155,55 @@ export class BookRepository implements IBookRepositoryInterface {
       select: DEFAULT_SELECT_FIELDS,
     })
 
-    return book ?? null
+    if (!book) return null
+    const [enriched] = await this.attachWarehouseStocks([book])
+    return enriched ?? book
+  }
+
+  private async attachWarehouseStocks(books: Book[]): Promise<BookEntity[]> {
+    if (books.length === 0) return []
+    const bookIds = books.map((b) => Number(b.id))
+    const warehouses = await this.bookRepository.manager
+      .getRepository(Warehouse)
+      .find({ order: { isDefault: 'DESC', id: 'ASC' } })
+
+    if (warehouses.length === 0) {
+      return books
+    }
+
+    const stocks = await this.bookRepository.manager
+      .getRepository(WarehouseStock)
+      .find({
+        where: { bookId: In(bookIds) },
+      })
+
+    const stockMap = new Map<string, number>()
+    for (const ws of stocks) {
+      stockMap.set(`${Number(ws.bookId)}:${Number(ws.warehouseId)}`, Number(ws.stock))
+    }
+
+    return books.map((b) => {
+      const bId = Number(b.id)
+      const warehouseStocks: WarehouseStockSummaryItem[] = warehouses.map((wh) => {
+        const key = `${bId}:${Number(wh.id)}`
+        const hasEntry = stockMap.has(key)
+        const stock = hasEntry
+          ? (stockMap.get(key) ?? 0)
+          : wh.isDefault
+            ? Number(b.stock || 0)
+            : 0
+        return {
+          warehouseId: Number(wh.id),
+          warehouseCode: wh.code,
+          warehouseName: wh.name,
+          isDefault: Boolean(wh.isDefault),
+          stock,
+        }
+      })
+      return {
+        ...b,
+        warehouseStocks,
+      }
+    })
   }
 }

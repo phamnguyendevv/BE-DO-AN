@@ -24,6 +24,8 @@ export class BookstoreOrderEntity {
   public payment!: PaymentStatusEnum | string
   public shippingMethod!: string
   public trackingCode?: string
+  public warehouseId?: number
+  public warehouseName?: string
   public status!: OrderStatusEnum | string
   public note?: string
   public expiresAt?: Date | null
@@ -56,7 +58,9 @@ export interface CreateOrderInput {
   status?: string
   payment?: string
   actor?: string
+  actorId?: number
   actorRole?: string
+  warehouseId?: number
   idempotencyKey?: string
   forceCreate?: boolean
 }

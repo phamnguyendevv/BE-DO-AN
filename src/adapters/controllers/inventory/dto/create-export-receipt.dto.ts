@@ -35,6 +35,12 @@ export class CreateExportReceiptDto {
   @IsUUID()
   idempotencyKey!: string
 
+  @ApiPropertyOptional({ description: 'ID kho xuất hàng (mặc định kho chính)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  warehouseId?: number
+
   @ApiPropertyOptional({
     description: 'ID đơn hàng liên kết (nếu xuất theo đơn)',
   })

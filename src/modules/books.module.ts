@@ -13,13 +13,20 @@ import { UpdateBookUseCase } from '@use-cases/books/update-book.use-case'
 import { BooksController } from '@adapters/controllers/books/books.controller'
 
 import { Book } from '@infrastructure/databases/postgresql/entities/book.entity'
+import { StockMovement } from '@infrastructure/databases/postgresql/entities/stock-movement.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
+import { Warehouse } from '@infrastructure/databases/postgresql/entities/warehouse.entity'
 import { BookRepository } from '@infrastructure/databases/postgresql/repositories/book.repository'
 import { ExceptionsModule } from '@infrastructure/exceptions/exceptions.module'
 import { ExceptionsService } from '@infrastructure/exceptions/exceptions.service'
 import { CaslModule } from '@infrastructure/services/casl/casl.module'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Book]), CaslModule, ExceptionsModule],
+  imports: [
+    TypeOrmModule.forFeature([Book, Warehouse, WarehouseStock, StockMovement]),
+    CaslModule,
+    ExceptionsModule,
+  ],
   controllers: [BooksController],
   providers: [
     {

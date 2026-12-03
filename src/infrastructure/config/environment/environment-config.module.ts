@@ -8,10 +8,7 @@ import { validate } from './environment-config.validation'
   imports: [
     ConfigModule.forRoot({
       envFilePath: '.env',
-      ignoreEnvFile:
-        process.env.NODE_ENV === 'local' || process.env.NODE_ENV === 'test'
-          ? false
-          : true,
+      ignoreEnvFile: false,
       isGlobal: true,
       validate,
     }),

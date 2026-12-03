@@ -5,6 +5,7 @@ export interface ISearchImportReceiptParams {
   size?: number
   page?: number
   search?: string
+  warehouseId?: number
   supplierId?: number
   supplierName?: string
   startDate?: Date

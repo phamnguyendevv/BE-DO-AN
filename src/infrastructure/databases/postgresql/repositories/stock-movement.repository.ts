@@ -11,6 +11,7 @@ import {
 } from '@domain/repositories/stock-movement.repository.interface'
 
 import { StockMovement } from '../entities/stock-movement.entity'
+import { toInclusiveEndDate } from './date-filter.util'
 
 @Injectable()
 export class StockMovementRepository
@@ -25,6 +26,7 @@ export class StockMovementRepository
     search,
     size,
     page,
+    warehouseId,
     bookId,
     type,
     startDate,
@@ -41,12 +43,17 @@ export class StockMovementRepository
       .take(limit)
       .skip((currentPage - 1) * limit)
       .orderBy('sm.createdAt', 'DESC')
+      .addOrderBy('sm.id', 'DESC')
 
     if (search) {
       query.andWhere(
-        '(sm.bookTitle ILIKE :search OR sm.referenceCode ILIKE :search OR sm.note ILIKE :search)',
+        '(sm.bookTitle ILIKE :search OR sm.referenceCode ILIKE :search OR sm.warehouseName ILIKE :search OR sm.note ILIKE :search OR sm.createdBy ILIKE :search)',
         { search: `%${search}%` },
       )
+    }
+
+    if (warehouseId) {
+      query.andWhere('sm.warehouseId = :warehouseId', { warehouseId })
     }
 
     if (bookId) {
@@ -64,7 +71,9 @@ export class StockMovementRepository
     }
 
     if (endDate) {
-      query.andWhere('sm.createdAt <= :endDate', { endDate: new Date(endDate) })
+      query.andWhere('sm.createdAt <= :endDate', {
+        endDate: toInclusiveEndDate(endDate),
+      })
     }
 
     const [data, total] = await query.getManyAndCount()
@@ -87,6 +96,7 @@ export class StockMovementRepository
   }
 
   async getMovementStats(params: {
+    warehouseId?: number
     startDate?: Date
     endDate?: Date
   }): Promise<{
@@ -94,8 +104,17 @@ export class StockMovementRepository
     totalExportQty: number
     totalSaleQty: number
     totalRestockQty: number
+    totalAdjustQty: number
+    totalTransferInQty: number
+    totalTransferOutQty: number
   }> {
     const query = this.movementRepository.createQueryBuilder('sm')
+
+    if (params.warehouseId) {
+      query.andWhere('sm.warehouseId = :warehouseId', {
+        warehouseId: params.warehouseId,
+      })
+    }
 
     if (params.startDate) {
       query.andWhere('sm.createdAt >= :startDate', {
@@ -104,12 +123,15 @@ export class StockMovementRepository
     }
 
     if (params.endDate) {
-      query.andWhere('sm.createdAt <= :endDate', { endDate: params.endDate })
+      query.andWhere('sm.createdAt <= :endDate', {
+        endDate: toInclusiveEndDate(params.endDate),
+      })
     }
 
     const rows = await query
       .select('sm.type', 'type')
       .addSelect('SUM(ABS(sm.quantity))', 'totalQty')
+      .addSelect('SUM(sm.quantity)', 'netQty')
       .groupBy('sm.type')
       .getRawMany()
 
@@ -117,6 +139,9 @@ export class StockMovementRepository
     let totalExportQty = 0
     let totalSaleQty = 0
     let totalRestockQty = 0
+    let totalAdjustQty = 0
+    let totalTransferInQty = 0
+    let totalTransferOutQty = 0
 
     for (const r of rows) {
       const q = Number(r.totalQty || 0)
@@ -124,6 +149,9 @@ export class StockMovementRepository
       else if (r.type === 'EXPORT') totalExportQty = q
       else if (r.type === 'SALE') totalSaleQty = q
       else if (r.type === 'RESTOCK') totalRestockQty = q
+      else if (r.type === 'ADJUST') totalAdjustQty = Number(r.netQty || 0)
+      else if (r.type === 'TRANSFER_IN') totalTransferInQty = q
+      else if (r.type === 'TRANSFER_OUT') totalTransferOutQty = q
     }
 
     return {
@@ -131,6 +159,9 @@ export class StockMovementRepository
       totalExportQty,
       totalSaleQty,
       totalRestockQty,
+      totalAdjustQty,
+      totalTransferInQty,
+      totalTransferOutQty,
     }
   }
 }

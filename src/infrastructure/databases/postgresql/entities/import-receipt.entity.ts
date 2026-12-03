@@ -13,8 +13,10 @@ import { ImportReceiptItem } from '@domain/entities/import-receipt.entity'
 
 import { Supplier } from './supplier.entity'
 import { User } from './user.entity'
+import { Warehouse } from './warehouse.entity'
 
 @Entity('import_receipts')
+@Index('IDX_import_receipts_warehouse_id', ['warehouseId'])
 @Index('IDX_import_receipts_created_by_id', ['createdById'])
 @Index('UQ_import_receipts_idempotency', ['createdById', 'idempotencyKey'], {
   unique: true,
@@ -29,6 +31,21 @@ export class ImportReceipt {
 
   @Column({ type: 'varchar', length: 50, name: 'receipt_code', unique: true })
   public receiptCode!: string
+
+  @Column({ type: 'bigint', name: 'warehouse_id', nullable: true })
+  public warehouseId?: number
+
+  @ManyToOne(() => Warehouse, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'warehouse_id' })
+  public warehouse?: Warehouse
+
+  @Column({
+    type: 'varchar',
+    length: 255,
+    name: 'warehouse_name',
+    nullable: true,
+  })
+  public warehouseName?: string
 
   @Column({ type: 'bigint', name: 'supplier_id', nullable: true })
   public supplierId?: number

@@ -116,6 +116,16 @@ export class CreateBookstoreOrderDto {
   @IsString()
   trackingCode?: string
 
+  @ApiProperty({
+    example: 1,
+    required: false,
+    description: 'ID kho xuất hàng cho đơn hàng (mặc định kho chính)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  warehouseId?: number
+
   @ApiProperty({ example: 'Giao giờ hành chính', required: false })
   @IsOptional()
   @IsString()

@@ -7,7 +7,6 @@ import {
   ImportReceiptEntity,
   ImportReceiptItem,
 } from '@domain/entities/import-receipt.entity'
-import { BookStatusEnum } from '@domain/entities/order-enums.entity'
 import { StockMovementTypeEnum } from '@domain/entities/stock-movement.entity'
 import { EXCEPTIONS, IException } from '@domain/exceptions/exceptions.interface'
 import {
@@ -31,8 +30,17 @@ import { ActivityLog } from '@infrastructure/databases/postgresql/entities/activ
 import { Book } from '@infrastructure/databases/postgresql/entities/book.entity'
 import { ImportReceipt } from '@infrastructure/databases/postgresql/entities/import-receipt.entity'
 import { StockMovement } from '@infrastructure/databases/postgresql/entities/stock-movement.entity'
+import { Supplier } from '@infrastructure/databases/postgresql/entities/supplier.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
 
 import { hashRequest } from './idempotency.util'
+import {
+  generateNextCode,
+  lockOrInitWarehouseStock,
+  parseBookId,
+  resolveWarehouse,
+  syncBookTotalStock,
+} from './stock.helper'
 
 @Injectable()
 export class CreateImportReceiptUseCase {
@@ -89,6 +97,7 @@ export class CreateImportReceiptUseCase {
         `import:${dto.createdById}:${dto.idempotencyKey}`,
       ])
       const requestHash = hashRequest({
+        warehouseId: dto.warehouseId ?? null,
         supplierId: dto.supplierId ?? null,
         supplierName: dto.supplierName,
         importDate: dto.importDate ?? null,
@@ -112,25 +121,44 @@ export class CreateImportReceiptUseCase {
         return existingReceipt
       }
 
+      if (dto.supplierId !== undefined && dto.supplierId !== null) {
+        const supplier = await queryRunner.manager.findOne(Supplier, {
+          where: { id: dto.supplierId, isDeleted: false },
+        })
+        if (!supplier) {
+          throw this.exceptionsService.notFoundException({
+            type: 'SupplierNotFoundException',
+            message: `Không tìm thấy nhà cung cấp với ID: ${dto.supplierId}`,
+          })
+        }
+      }
+
+      const warehouse = await resolveWarehouse(
+        queryRunner.manager,
+        this.exceptionsService,
+        dto.warehouseId,
+      )
+
+      const receiptCode = await generateNextCode(
+        queryRunner.manager,
+        ImportReceipt,
+        'IMP',
+        1000,
+      )
+
+      const actorName = dto.createdBy || 'Admin'
       const items: ImportReceiptItem[] = []
       let totalItems = 0
       let totalValue = 0
 
-      // Count existing receipts for code generation
-      const count = await queryRunner.manager.count(ImportReceipt)
-      const receiptCode = `IMP-${1000 + count + 1}`
+      const sortedLines = [...dto.lines].sort(
+        (a, b) =>
+          parseBookId(a.bookId, this.exceptionsService) -
+          parseBookId(b.bookId, this.exceptionsService),
+      )
 
-      for (const line of dto.lines) {
-        const bookIdNum =
-          typeof line.bookId === 'number'
-            ? line.bookId
-            : parseInt(String(line.bookId), 10)
-        if (isNaN(bookIdNum)) {
-          throw this.exceptionsService.badRequestException({
-            type: 'InventoryValidationException',
-            message: `Mã sách không hợp lệ: ${line.bookId}`,
-          })
-        }
+      for (const line of sortedLines) {
+        const bookIdNum = parseBookId(line.bookId, this.exceptionsService)
 
         const book = await queryRunner.manager.findOne(Book, {
           where: { id: bookIdNum },
@@ -144,27 +172,31 @@ export class CreateImportReceiptUseCase {
           })
         }
 
-        const qty = line.quantity
-        const price = line.price || Number(book.purchasePrice)
-        const beforeStock = Number(book.stock)
+        const ws = await lockOrInitWarehouseStock(
+          queryRunner.manager,
+          warehouse,
+          book,
+        )
+
+        const qty = Number(line.quantity)
+        const price =
+          line.price !== undefined && line.price !== null
+            ? Number(line.price)
+            : Number(book.purchasePrice)
+        const beforeStock = Number(ws.stock)
         const afterStock = beforeStock + qty
-        const newStatus =
-          afterStock === 0
-            ? BookStatusEnum.OutOfStock
-            : afterStock <= book.minStock
-              ? BookStatusEnum.LowStock
-              : BookStatusEnum.InStock
 
-        // 1. Update book stock & purchasePrice if provided
-        book.stock = afterStock
-        book.status = newStatus
-        if (line.price > 0) {
-          book.purchasePrice = line.price
+        ws.stock = afterStock
+        await queryRunner.manager.save(WarehouseStock, ws)
+
+        if (price > 0) {
+          book.purchasePrice = price
         }
-        await queryRunner.manager.save(Book, book)
+        await syncBookTotalStock(queryRunner.manager, book)
 
-        // 2. Record stock movement
         const movement = queryRunner.manager.create(StockMovement, {
+          warehouseId: warehouse.id,
+          warehouseName: warehouse.name,
           bookId: book.id,
           bookTitle: book.title,
           type: StockMovementTypeEnum.Import,
@@ -172,8 +204,9 @@ export class CreateImportReceiptUseCase {
           beforeStock,
           afterStock,
           referenceCode: receiptCode,
-          note: `Nhập từ NCC: ${dto.supplierName}`,
-          createdBy: dto.createdBy || 'Admin',
+          note: `Nhập vào [${warehouse.name}] từ NCC: ${dto.supplierName}`,
+          createdBy: actorName,
+          createdById: dto.createdById,
         })
         await queryRunner.manager.save(StockMovement, movement)
 
@@ -189,6 +222,8 @@ export class CreateImportReceiptUseCase {
 
       const receipt = queryRunner.manager.create(ImportReceipt, {
         receiptCode,
+        warehouseId: warehouse.id,
+        warehouseName: warehouse.name,
         supplierId: dto.supplierId,
         supplierName: dto.supplierName,
         importDate: dto.importDate ? new Date(dto.importDate) : new Date(),
@@ -196,7 +231,7 @@ export class CreateImportReceiptUseCase {
         totalValue,
         note: dto.note || '',
         items,
-        createdBy: dto.createdBy || 'Admin',
+        createdBy: actorName,
         createdById: dto.createdById,
         idempotencyKey: dto.idempotencyKey,
         requestHash,
@@ -209,12 +244,18 @@ export class CreateImportReceiptUseCase {
       await queryRunner.manager.save(
         ActivityLog,
         queryRunner.manager.create(ActivityLog, {
-          actorName: dto.createdBy || 'Admin',
+          actorId: dto.createdById,
+          actorName,
           action: 'CREATE',
           resourceType: 'ImportReceipt',
           resourceId: String(savedReceipt.id),
-          description: `Tạo phiếu nhập ${savedReceipt.receiptCode}`,
-          metadata: { totalItems, totalValue },
+          description: `Tạo phiếu nhập ${savedReceipt.receiptCode} vào ${warehouse.name}`,
+          metadata: {
+            warehouseId: warehouse.id,
+            warehouseName: warehouse.name,
+            totalItems,
+            totalValue,
+          },
         }),
       )
       await queryRunner.commitTransaction()

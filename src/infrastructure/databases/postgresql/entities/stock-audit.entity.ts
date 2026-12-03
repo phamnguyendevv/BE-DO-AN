@@ -12,8 +12,10 @@ import {
 import { StockAuditItemEntity } from '@domain/entities/stock-audit.entity'
 
 import { User } from './user.entity'
+import { Warehouse } from './warehouse.entity'
 
 @Entity('stock_audits')
+@Index('IDX_stock_audits_warehouse_id', ['warehouseId'])
 @Index('IDX_stock_audits_audited_by_id', ['auditedById'])
 export class StockAudit {
   @PrimaryGeneratedColumn({
@@ -24,6 +26,21 @@ export class StockAudit {
 
   @Column({ type: 'varchar', length: 50, name: 'audit_code', unique: true })
   public auditCode!: string
+
+  @Column({ type: 'bigint', name: 'warehouse_id', nullable: true })
+  public warehouseId?: number
+
+  @ManyToOne(() => Warehouse, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'warehouse_id' })
+  public warehouse?: Warehouse
+
+  @Column({
+    type: 'varchar',
+    length: 255,
+    name: 'warehouse_name',
+    nullable: true,
+  })
+  public warehouseName?: string
 
   @Column({ type: 'varchar', length: 255, default: 'Phiếu kiểm kê kho' })
   public title!: string

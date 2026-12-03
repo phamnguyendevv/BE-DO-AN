@@ -4,10 +4,19 @@ import { CreateImportReceiptUseCase } from '@use-cases/inventory/create-import-r
 
 import { Book } from '@infrastructure/databases/postgresql/entities/book.entity'
 import { ImportReceipt } from '@infrastructure/databases/postgresql/entities/import-receipt.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
+import { Warehouse } from '@infrastructure/databases/postgresql/entities/warehouse.entity'
 
 describe('CreateImportReceiptUseCase idempotency', () => {
   it('returns the original receipt without applying stock changes twice', async () => {
     let savedReceipt: ImportReceipt | undefined
+    const warehouse = {
+      id: 1,
+      code: 'KHO-01',
+      name: 'Kho Trung Tâm (Kho 1)',
+      isDefault: true,
+      isActive: true,
+    }
     const book = {
       id: 12,
       title: 'Book',
@@ -16,11 +25,29 @@ describe('CreateImportReceiptUseCase idempotency', () => {
       purchasePrice: 10,
       status: undefined,
     }
+    const ws = {
+      id: 100,
+      warehouseId: 1,
+      bookId: 12,
+      stock: 5,
+    }
     const manager = {
-      count: jest.fn().mockResolvedValue(0),
-      findOne: jest.fn(async (entity: unknown) =>
-        entity === ImportReceipt ? savedReceipt : entity === Book ? book : null,
+      count: jest.fn().mockResolvedValue(1),
+      query: jest.fn(),
+      createQueryBuilder: jest.fn(() => ({
+        select: jest.fn().mockReturnThis(),
+        getRawOne: jest.fn().mockResolvedValue({ maxId: 0 }),
+      })),
+      find: jest.fn(async (entity: unknown) =>
+        entity === WarehouseStock ? [ws] : [],
       ),
+      findOne: jest.fn(async (entity: unknown) => {
+        if (entity === ImportReceipt) return savedReceipt
+        if (entity === Warehouse) return warehouse
+        if (entity === WarehouseStock) return ws
+        if (entity === Book) return book
+        return null
+      }),
       create: jest.fn(
         (_entity: unknown, value: Record<string, unknown>) => value,
       ),
@@ -57,6 +84,8 @@ describe('CreateImportReceiptUseCase idempotency', () => {
     const input = {
       idempotencyKey: 'bb4fc5e4-8e33-4cd7-921a-6c2b9cb14d28',
       createdById: 7,
+      createdBy: 'staff01',
+      warehouseId: 1,
       supplierName: 'Supplier',
       lines: [{ bookId: 12, quantity: 2, price: 10 }],
     }
@@ -65,6 +94,7 @@ describe('CreateImportReceiptUseCase idempotency', () => {
     const second = await service.execute(input)
 
     expect(second).toBe(first)
+    expect(ws.stock).toBe(7)
     expect(book.stock).toBe(7)
     expect(
       manager.save.mock.calls.filter(([entity]) => entity === ImportReceipt),

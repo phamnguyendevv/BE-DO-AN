@@ -1,9 +1,12 @@
 import { BookStatusEnum } from './order-enums.entity'
+import { WarehouseStockSummaryItem } from './warehouse.entity'
 
 export class BookEntity {
   public readonly id!: number
   public title!: string
   public author!: string
+  public publisher?: string
+  public isbn?: string
   /** Tên thể loại (string, backward compat) */
   public category!: string
   /** FK tới categories(id) — nullable */
@@ -13,6 +16,7 @@ export class BookEntity {
   public stock!: number
   public minStock!: number
   public status!: BookStatusEnum | string
+  public warehouseStocks?: WarehouseStockSummaryItem[]
   public readonly createdAt?: Date
   public readonly updatedAt?: Date
 }
@@ -20,6 +24,8 @@ export class BookEntity {
 export interface ICreateBookInput {
   title: string
   author: string
+  publisher?: string
+  isbn?: string
   /** Tên thể loại (string) */
   category: string
   /** FK tới categories(id) — optional */
@@ -28,6 +34,8 @@ export interface ICreateBookInput {
   sellingPrice: number
   stock: number
   minStock?: number
+  /** Kho nhận tồn ban đầu (mặc định là kho chính) */
+  warehouseId?: number
 }
 
 export interface IUpdateBookInput {

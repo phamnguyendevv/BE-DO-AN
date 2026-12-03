@@ -36,6 +36,8 @@ export class CaslAbilityFactory implements IAbilityFactory {
       can(['read', 'create', 'update'], 'ImportReceipt')
       can(['read', 'create', 'update'], 'ExportReceipt')
       can(['read', 'create', 'update'], 'StockMovement')
+      can('read', 'Warehouse')
+      can(['read', 'create'], 'WarehouseTransfer')
       can(['read', 'create', 'update'], 'Payment')
       can(['read', 'create', 'update'], 'Shipping')
       can(['read', 'update'], 'User')

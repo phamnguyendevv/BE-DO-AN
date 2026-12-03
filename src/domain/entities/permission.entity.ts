@@ -25,6 +25,8 @@ export type TSubject =
   | 'ImportReceipt'
   | 'ExportReceipt'
   | 'StockMovement'
+  | 'Warehouse'
+  | 'WarehouseTransfer'
   | 'Revenue'
   | 'Service'
   | 'Appointment'

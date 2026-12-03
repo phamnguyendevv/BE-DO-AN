@@ -25,6 +25,8 @@ import { Book } from '@infrastructure/databases/postgresql/entities/book.entity'
 import { BookstoreOrder } from '@infrastructure/databases/postgresql/entities/bookstore-order.entity'
 import { OrderHistory } from '@infrastructure/databases/postgresql/entities/order-history.entity'
 import { StockMovement } from '@infrastructure/databases/postgresql/entities/stock-movement.entity'
+import { WarehouseStock } from '@infrastructure/databases/postgresql/entities/warehouse-stock.entity'
+import { Warehouse } from '@infrastructure/databases/postgresql/entities/warehouse.entity'
 import { BookRepository } from '@infrastructure/databases/postgresql/repositories/book.repository'
 import { BookstoreOrderRepository } from '@infrastructure/databases/postgresql/repositories/bookstore-order.repository'
 import { OrderHistoryRepository } from '@infrastructure/databases/postgresql/repositories/order-history.repository'
@@ -40,6 +42,8 @@ import { CaslModule } from '@infrastructure/services/casl/casl.module'
       Book,
       StockMovement,
       OrderHistory,
+      Warehouse,
+      WarehouseStock,
     ]),
     CaslModule,
     ExceptionsModule,

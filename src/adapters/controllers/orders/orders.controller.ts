@@ -140,10 +140,12 @@ export class BookstoreOrdersController {
   @CheckPolicies({ action: 'create', subject: 'BookstoreOrder' })
   async createOrder(@Body() dto: CreateBookstoreOrderDto, @User() user?: any) {
     const actor = user?.username || user?.email || 'Admin/Staff'
+    const actorId = user?.id ? Number(user.id) : undefined
     const actorRole = user?.role ? String(user.role) : undefined
     return await this.createOrderUseCase.execute({
       ...dto,
       actor,
+      actorId,
       actorRole,
     })
   }
@@ -178,9 +180,11 @@ export class BookstoreOrdersController {
     @User() user?: any,
   ) {
     const actor = user?.username || user?.email || 'Admin/Staff'
+    const actorId = user?.id ? Number(user.id) : undefined
     const actorRole = user?.role ? String(user.role) : undefined
     return await this.updateOrderStatusUseCase.execute(id, dto.status, {
       actor,
+      actorId,
       actorRole,
     })
   }

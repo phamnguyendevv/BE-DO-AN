@@ -13,6 +13,12 @@ export class GetStockMovementsDto {
   @IsString()
   search?: string
 
+  @ApiPropertyOptional({ description: 'ID kho hàng' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  warehouseId?: number
+
   @ApiPropertyOptional({ description: 'ID sách' })
   @IsOptional()
   @Type(() => Number)
@@ -21,10 +27,26 @@ export class GetStockMovementsDto {
 
   @ApiPropertyOptional({
     description: 'Loại biến động',
-    enum: ['IMPORT', 'EXPORT', 'SALE', 'RESTOCK', 'ADJUST'],
+    enum: [
+      'IMPORT',
+      'EXPORT',
+      'SALE',
+      'RESTOCK',
+      'ADJUST',
+      'TRANSFER_OUT',
+      'TRANSFER_IN',
+    ],
   })
   @IsOptional()
-  @IsIn(['IMPORT', 'EXPORT', 'SALE', 'RESTOCK', 'ADJUST'])
+  @IsIn([
+    'IMPORT',
+    'EXPORT',
+    'SALE',
+    'RESTOCK',
+    'ADJUST',
+    'TRANSFER_OUT',
+    'TRANSFER_IN',
+  ])
   type?: StockMovementType
 
   @ApiPropertyOptional({ description: 'Số bản ghi / trang', default: 50 })

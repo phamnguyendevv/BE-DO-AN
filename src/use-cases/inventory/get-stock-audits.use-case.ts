@@ -16,6 +16,7 @@ export class GetStockAuditsUseCase {
   async execute(params?: {
     page?: number
     size?: number
+    warehouseId?: number
     status?: string
     search?: string
   }): Promise<{

@@ -32,11 +32,22 @@ export class DeleteBookUseCase {
       })
     }
 
-    const deleted = await this.bookRepository.deleteBook(params)
-    if (deleted) {
-      await this.redisService.delPattern('books:*')
+    try {
+      const deleted = await this.bookRepository.deleteBook(params)
+      if (deleted) {
+        await this.redisService.delPattern('books:*')
+      }
+      return deleted
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code
+      if (code === '23503') {
+        throw this.exceptionsService.badRequestException({
+          type: 'BookInUseException',
+          message:
+            'Không thể xóa sách đã có lịch sử nhập/xuất/bán hàng trong sổ kho.',
+        })
+      }
+      throw error
     }
-
-    return deleted
   }
 }

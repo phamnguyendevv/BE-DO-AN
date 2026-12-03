@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 
-import { Like, Repository } from 'typeorm'
+import { Repository } from 'typeorm'
 
 import { StockAuditEntity } from '@domain/entities/stock-audit.entity'
 import { IStockAuditRepositoryInterface } from '@domain/repositories/stock-audit.repository.interface'
@@ -25,6 +25,7 @@ export class StockAuditRepository implements IStockAuditRepositoryInterface {
   async getAudits(params?: {
     page?: number
     size?: number
+    warehouseId?: number
     status?: string
     search?: string
   }): Promise<{
@@ -35,20 +36,31 @@ export class StockAuditRepository implements IStockAuditRepositoryInterface {
     const size = params?.size || 50
     const skip = (page - 1) * size
 
-    const where: any = {}
-    if (params?.status && params.status !== 'all') {
-      where.status = params.status
-    }
-    if (params?.search) {
-      where.title = Like(`%${params.search}%`)
+    const query = this.auditRepository
+      .createQueryBuilder('sa')
+      .skip(skip)
+      .take(size)
+      .orderBy('sa.createdAt', 'DESC')
+      .addOrderBy('sa.id', 'DESC')
+
+    if (params?.warehouseId) {
+      query.andWhere('sa.warehouseId = :warehouseId', {
+        warehouseId: params.warehouseId,
+      })
     }
 
-    const [data, total] = await this.auditRepository.findAndCount({
-      where,
-      skip,
-      take: size,
-      order: { createdAt: 'DESC' },
-    })
+    if (params?.status && params.status !== 'all') {
+      query.andWhere('sa.status = :status', { status: params.status })
+    }
+
+    if (params?.search) {
+      query.andWhere(
+        '(sa.title ILIKE :search OR sa.auditCode ILIKE :search OR sa.warehouseName ILIKE :search)',
+        { search: `%${params.search}%` },
+      )
+    }
+
+    const [data, total] = await query.getManyAndCount()
 
     return {
       data,

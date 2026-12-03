@@ -7,6 +7,7 @@ export interface IStockAuditRepositoryInterface {
   getAudits(params?: {
     page?: number
     size?: number
+    warehouseId?: number
     status?: string
     search?: string
   }): Promise<{
